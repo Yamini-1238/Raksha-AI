@@ -3,3 +3,4 @@ folium
 streamlit-folium
 librosa
 matplotlib
+opencv-python-headless
