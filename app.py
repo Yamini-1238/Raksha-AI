@@ -3,20 +3,14 @@ import streamlit as st
 from datetime import datetime
 from supabase import create_client
 
-# -------------------------------
 # PAGE CONFIGURATION
-# -------------------------------
-
 st.set_page_config(
     page_title="Raksha-AI Dashboard",
     page_icon="🛡️",
     layout="wide"
 )
 
-# -------------------------------
 # SUPABASE CONNECTION
-# -------------------------------
-
 try:
     supabase = create_client(
         st.secrets["supabase"]["url"],
@@ -27,33 +21,23 @@ except Exception as e:
     st.code(str(e))
     st.stop()
 
-# -------------------------------
 # SESSION STATE
-# -------------------------------
-
 if "user" not in st.session_state:
     st.session_state.user = None
 
-# -------------------------------
 # HEADER
-# -------------------------------
-
 st.title("🛡️ Raksha-AI")
 st.caption("Your Smart Safety Companion")
-
 st.divider()
 
-# -------------------------------
 # USER AUTHENTICATION
-# -------------------------------
-
 st.header("🔐 User Account")
 
 if st.session_state.user is None:
 
     tab1, tab2 = st.tabs(["Login", "Sign Up"])
 
-    # LOGIN
+    # LOGIN TAB
     with tab1:
 
         st.subheader("Welcome Back!")
@@ -82,15 +66,41 @@ if st.session_state.user is None:
                     })
 
                     st.session_state.user = response.user
-
                     st.success("Login successful!")
                     st.rerun()
 
-                except Exception as e:
-                    st.error("Login failed.")
-                    st.code(str(e))
+                except Exception:
+                    st.error("Login failed. Please check your email and password.")
 
-    # SIGN UP
+        # FORGOT PASSWORD
+        st.divider()
+        st.subheader("Forgot Password?")
+
+        reset_email = st.text_input(
+            "Enter your registered email",
+            key="reset_email"
+        )
+
+        if st.button("Send Reset Link", use_container_width=True):
+
+            if not reset_email:
+                st.warning("Please enter your registered email.")
+
+            else:
+                try:
+                    supabase.auth.reset_password_for_email(
+                        reset_email.strip()
+                    )
+
+                    st.success(
+                        "If your account exists, a password reset "
+                        "email will be sent. Please check your inbox and spam folder."
+                    )
+
+                except Exception:
+                    st.error("Unable to send reset email. Please try again.")
+
+    # SIGN UP TAB
     with tab2:
 
         st.subheader("Create Your Account")
@@ -142,9 +152,8 @@ if st.session_state.user is None:
                             "and confirm your account."
                         )
 
-                except Exception as e:
-                    st.error("Signup failed.")
-                    st.code(str(e))
+                except Exception:
+                    st.error("Signup failed. Please check your details.")
 
 else:
 
@@ -156,7 +165,6 @@ else:
     )
 
     if st.button("Logout"):
-
         try:
             supabase.auth.sign_out()
         except Exception as e:
@@ -168,10 +176,7 @@ else:
 
 st.divider()
 
-# -------------------------------
 # DASHBOARD
-# -------------------------------
-
 st.header("Welcome to Raksha-AI")
 
 st.write(
@@ -186,10 +191,7 @@ st.caption(
 
 st.divider()
 
-# -------------------------------
 # FEATURE CARDS
-# -------------------------------
-
 st.subheader("Explore Your Features")
 
 col1, col2 = st.columns(2)
@@ -245,14 +247,9 @@ with col2:
 
 st.divider()
 
-# -------------------------------
 # PROJECT STATUS
-# -------------------------------
-
 st.subheader("Project Development Status")
-
 st.write("Current version: Prototype 0.1")
-
 st.progress(0.65)
 
 st.caption(
