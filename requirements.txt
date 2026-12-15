@@ -1,3 +1,4 @@
+
 streamlit
 folium
 streamlit-folium
@@ -5,3 +6,9 @@ librosa
 matplotlib
 opencv-python-headless
 osmnx>=2.0
+networkx
+scikit-learn
+numpy
+pandas
+Pillow
+supabase
