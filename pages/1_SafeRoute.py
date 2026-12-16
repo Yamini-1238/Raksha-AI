@@ -2,6 +2,7 @@
 import streamlit as st
 import folium
 import osmnx as ox
+import networkx as nx
 from streamlit_folium import st_folium
 
 st.set_page_config(
@@ -11,26 +12,18 @@ st.set_page_config(
 )
 
 st.title("🛡️ Raksha-AI SafeRoute")
-st.subheader("Find Your Walking Route")
+st.subheader("AI-Based Safety-Aware Walking Navigation")
 
 st.info(
-    "Prototype: This feature calculates the shortest walking route. "
-    "It does not guarantee personal safety."
+    "Raksha-AI analyses available road information such as "
+    "street lighting and road infrastructure. Missing data is "
+    "shown as unknown. No route is guaranteed safe."
 )
 
-# Initialize session state
-if "route_points" not in st.session_state:
-    st.session_state.route_points = None
+if "safe_route_data" not in st.session_state:
+    st.session_state.safe_route_data = None
 
-if "route_distance" not in st.session_state:
-    st.session_state.route_distance = None
-
-if "route_time" not in st.session_state:
-    st.session_state.route_time = None
-
-# Location input form
 with st.form("route_form"):
-
     start = st.text_input(
         "Starting Location",
         placeholder="India Gate, New Delhi, India"
@@ -41,162 +34,160 @@ with st.form("route_form"):
         placeholder="Connaught Place, New Delhi, India"
     )
 
-    find_route = st.form_submit_button("Find Route")
+    find_route = st.form_submit_button("Find & Analyse Route")
 
-# Find route only after form submission
 if find_route:
-
     if not start.strip() or not destination.strip():
         st.warning("Please enter both locations.")
 
     else:
         try:
-            with st.spinner("Finding your walking route..."):
+            with st.spinner("Finding and analysing roads..."):
 
-                # Get coordinates
                 start_point = ox.geocode(start)
                 end_point = ox.geocode(destination)
 
-                if not start_point or not end_point:
-                    raise ValueError(
-                        "Location not found. Please enter a valid location."
-                    )
-
-                # Create bounding box
                 north = max(start_point[0], end_point[0]) + 0.01
                 south = min(start_point[0], end_point[0]) - 0.01
                 east = max(start_point[1], end_point[1]) + 0.01
                 west = min(start_point[1], end_point[1]) - 0.01
 
-                # Download walking network
                 graph = ox.graph_from_bbox(
                     bbox=(west, south, east, north),
                     network_type="walk"
                 )
 
-                # Find nearest nodes
                 origin = ox.distance.nearest_nodes(
-                    graph,
-                    start_point[1],
-                    start_point[0]
+                    graph, start_point[1], start_point[0]
                 )
 
                 target = ox.distance.nearest_nodes(
-                    graph,
-                    end_point[1],
-                    end_point[0]
+                    graph, end_point[1], end_point[0]
                 )
 
-                # Calculate shortest route
+                # Find shortest walking route
                 route = ox.routing.shortest_path(
-                    graph,
-                    origin,
-                    target,
-                    weight="length"
+                    graph, origin, target, weight="length"
                 )
 
                 if route is None:
-                    st.session_state.route_points = None
-                    st.session_state.route_distance = None
-                    st.session_state.route_time = None
-
+                    st.session_state.safe_route_data = None
                     st.error("No walking route found.")
 
                 else:
-                    # Get route coordinates
+                    # Route coordinates
                     points = [
-                        (
-                            graph.nodes[node]["y"],
-                            graph.nodes[node]["x"]
-                        )
-                        for node in route
+                        (graph.nodes[n]["y"], graph.nodes[n]["x"])
+                        for n in route
                     ]
 
-                    # Calculate distance
-                    route_edges = ox.routing.route_to_gdf(
-                        graph,
-                        route
-                    )
+                    edges = ox.routing.route_to_gdf(graph, route)
 
-                    distance_km = (
-                        route_edges["length"].sum() / 1000
-                    )
+                    distance = edges["length"].sum() / 1000
+                    walking_time = distance / 4.5 * 60
 
-                    # Estimate walking time
-                    time_minutes = (distance_km / 4.5) * 60
+                    # Analyse available lighting tags
+                    total_segments = 0
+                    lit_segments = 0
+                    unlit_segments = 0
+                    unknown_segments = 0
 
-                    # Save route information
-                    st.session_state.route_points = points
-                    st.session_state.route_distance = distance_km
-                    st.session_state.route_time = time_minutes
+                    for u, v in zip(route[:-1], route[1:]):
+                        edge_data = graph.get_edge_data(u, v)
+                        total_segments += 1
 
-                    st.success("Route generated successfully!")
+                        values = [
+                            str(edge.get("lit", "")).lower()
+                            for edge in edge_data.values()
+                        ]
+
+                        if "yes" in values:
+                            lit_segments += 1
+                        elif "no" in values:
+                            unlit_segments += 1
+                        else:
+                            unknown_segments += 1
+
+                    st.session_state.safe_route_data = {
+                        "points": points,
+                        "distance": distance,
+                        "time": walking_time,
+                        "total": total_segments,
+                        "lit": lit_segments,
+                        "unlit": unlit_segments,
+                        "unknown": unknown_segments
+                    }
+
+                    st.success("Route analysis completed!")
 
         except Exception as e:
-            st.session_state.route_points = None
-            st.session_state.route_distance = None
-            st.session_state.route_time = None
-
+            st.session_state.safe_route_data = None
             st.error(f"Route Error: {e}")
 
-# Display route
-if st.session_state.route_points is not None:
+# Display results
+data = st.session_state.safe_route_data
 
+if data:
     st.divider()
-    st.subheader("🗺️ Your Walking Route")
+    st.subheader("🗺️ Walking Route")
 
-    col1, col2 = st.columns(2)
+    c1, c2 = st.columns(2)
 
-    with col1:
-        st.metric(
-            "Walking Distance",
-            f"{st.session_state.route_distance:.2f} km"
-        )
+    c1.metric("Distance", f"{data['distance']:.2f} km")
+    c2.metric("Estimated Time", f"{data['time']:.0f} minutes")
 
-    with col2:
-        st.metric(
-            "Estimated Walking Time",
-            f"{st.session_state.route_time:.0f} minutes"
-        )
+    st.subheader("💡 Street Lighting Analysis")
+
+    a, b, c = st.columns(3)
+
+    a.metric("Lighting marked Yes", data["lit"])
+    b.metric("Lighting marked No", data["unlit"])
+    c.metric("Lighting Unknown", data["unknown"])
 
     st.caption(
-        "Estimated time at 4.5 km/hour. Actual time may vary."
+        "Lighting information is based only on available "
+        "OpenStreetMap road tags, not live physical verification."
     )
 
-    # Create map
-    points = st.session_state.route_points
+    if data["unknown"] > 0:
+        st.warning(
+            "Some road segments have no lighting information. "
+            "Unknown does not mean unlit or safe."
+        )
 
+    if data["unlit"] > 0:
+        st.warning(
+            "Some route segments are marked as unlit in map data."
+        )
+
+    # Map
     route_map = folium.Map(
-        location=points[0],
+        location=data["points"][0],
         zoom_start=14,
         control_scale=True
     )
 
-    # Draw route
     folium.PolyLine(
-        points,
+        data["points"],
         color="blue",
         weight=6,
-        tooltip="Shortest Walking Route"
+        tooltip="Walking Route"
     ).add_to(route_map)
 
-    # Start marker
     folium.Marker(
-        points[0],
-        tooltip="Starting Location",
+        data["points"][0],
+        tooltip="Start",
         icon=folium.Icon(color="green")
     ).add_to(route_map)
 
-    # Destination marker
     folium.Marker(
-        points[-1],
+        data["points"][-1],
         tooltip="Destination",
         icon=folium.Icon(color="red")
     ).add_to(route_map)
 
-    route_map.fit_bounds(points)
+    route_map.fit_bounds(data["points"])
 
-    # Display only one map
     st_folium(
         route_map,
         width=1100,
@@ -205,52 +196,10 @@ if st.session_state.route_points is not None:
         returned_objects=[]
     )
 
-# Safety assessment
 st.divider()
-st.subheader("🛡️ Route Safety Assessment")
 
-st.warning(
-    "Demo assessment only. This score is not based on verified "
-    "local safety information."
+st.caption(
+    "Raksha-AI prototype: Lighting data is incomplete and "
+    "crowd density, crime information and real-time safety "
+    "verification are not yet integrated."
 )
-
-with st.form("safety_form"):
-
-    lighting = st.slider(
-        "Street Lighting (Demo Rating)",
-        1, 5, 3
-    )
-
-    public_activity = st.slider(
-        "Public Activity (Demo Rating)",
-        1, 5, 3
-    )
-
-    area_information = st.slider(
-        "Area Information (Demo Rating)",
-        1, 5, 3
-    )
-
-    check_safety = st.form_submit_button("Calculate Demo Score")
-
-if check_safety:
-
-    safety_score = (
-        lighting * 0.4
-        + public_activity * 0.3
-        + area_information * 0.3
-    ) * 20
-
-    st.metric(
-        "Demo Safety Score",
-        f"{safety_score:.0f}/100"
-    )
-
-    if safety_score >= 70:
-        st.success("Demo Score: Higher")
-
-    elif safety_score >= 40:
-        st.warning("Demo Score: Moderate")
-
-    else:
-        st.error("Demo Score: Lower")
