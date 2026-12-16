@@ -193,6 +193,18 @@ if audio_file is not None:
                     feature_data,
                     use_container_width=True
                 )
+                # DOWNLOAD YAMNET REPORT
+
+yamnet_csv = result_df.to_csv(
+    index=False
+).encode("utf-8")
+
+st.download_button(
+    "Download YAMNet Classification Report",
+    data=yamnet_csv,
+    file_name="raksha_yamnet_report.csv",
+    mime="text/csv"
+)
 
                 # MFCC VISUALIZATION
                 st.subheader("2. MFCC Visualization")
