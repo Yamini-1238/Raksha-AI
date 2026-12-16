@@ -180,3 +180,38 @@ st.divider()
 st.caption(
     "Raksha-AI | Camera Monitoring | YOLOv8"
 )
+# =====================================
+# CAMERA DETECTION ANALYTICS
+# =====================================
+
+st.divider()
+st.header("📊 Detection Analytics")
+
+history = st.session_state.camera_history
+
+if history:
+    history_df = pd.DataFrame(history)
+
+    st.subheader("People Detected Per Image")
+
+    chart_data = history_df[
+        ["File Name", "People Detected"]
+    ].set_index("File Name")
+
+    st.bar_chart(chart_data)
+
+    st.subheader("Detection Report")
+
+    st.write(
+        "This report summarizes the person detection "
+        "results from analyzed images."
+    )
+
+    st.dataframe(
+        history_df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+else:
+    st.info("Run image detection to generate analytics.")
