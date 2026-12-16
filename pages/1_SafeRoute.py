@@ -3,7 +3,6 @@ import streamlit as st
 import folium
 import osmnx as ox
 import networkx as nx
-ox.settings.overpass_url = "https://overpass.kumi.systems/api"
 from streamlit_folium import st_folium
 
 st.set_page_config(
