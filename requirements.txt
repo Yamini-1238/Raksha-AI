@@ -14,3 +14,4 @@ supabase
 ultralytics
 tensorflow
 tensorflow-hub
+setuptools
