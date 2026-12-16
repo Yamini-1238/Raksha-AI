@@ -76,6 +76,7 @@ if not supabase or not user_id:
         "but permanent history saving is disabled."
     )
 
+
 # =====================================
 # AUDIO HISTORY
 # =====================================
@@ -105,6 +106,7 @@ if supabase and user_id:
 else:
     st.info("Login to view permanently saved history.")
 
+
 # =====================================
 # AUDIO UPLOAD
 # =====================================
@@ -123,6 +125,7 @@ if audio_file is not None:
         temp_path = None
         top_category = "Classification unavailable"
         top_score = None
+        result_df = None
 
         try:
             with st.spinner("Analyzing audio..."):
@@ -133,6 +136,7 @@ if audio_file is not None:
                     delete=False,
                     suffix=suffix
                 ) as temp_file:
+
                     temp_file.write(audio_file.getvalue())
                     temp_path = temp_file.name
 
@@ -145,9 +149,15 @@ if audio_file is not None:
                 if len(y) == 0:
                     raise ValueError("Audio file is empty.")
 
-                duration = librosa.get_duration(y=y, sr=sr)
+                duration = librosa.get_duration(
+                    y=y,
+                    sr=sr
+                )
 
+                # =====================================
                 # MFCC EXTRACTION
+                # =====================================
+
                 mfcc = librosa.feature.mfcc(
                     y=y,
                     sr=sr,
@@ -163,7 +173,10 @@ if audio_file is not None:
                     "Average Value": mfcc_mean
                 })
 
+                # =====================================
                 # MEL SPECTROGRAM
+                # =====================================
+
                 mel_spec = librosa.feature.melspectrogram(
                     y=y,
                     sr=sr,
@@ -180,12 +193,21 @@ if audio_file is not None:
                 col1, col2 = st.columns(2)
 
                 with col1:
-                    st.metric("Audio Duration", f"{duration:.2f} seconds")
+                    st.metric(
+                        "Audio Duration",
+                        f"{duration:.2f} seconds"
+                    )
 
                 with col2:
-                    st.metric("Sample Rate", f"{sr} Hz")
+                    st.metric(
+                        "Sample Rate",
+                        f"{sr} Hz"
+                    )
 
+                # =====================================
                 # MFCC TABLE
+                # =====================================
+
                 st.divider()
                 st.subheader("1. MFCC Feature Values")
 
@@ -193,20 +215,11 @@ if audio_file is not None:
                     feature_data,
                     use_container_width=True
                 )
-                # DOWNLOAD YAMNET REPORT
 
-yamnet_csv = result_df.to_csv(
-    index=False
-).encode("utf-8")
-
-st.download_button(
-    "Download YAMNet Classification Report",
-    data=yamnet_csv,
-    file_name="raksha_yamnet_report.csv",
-    mime="text/csv"
-)
-
+                # =====================================
                 # MFCC VISUALIZATION
+                # =====================================
+
                 st.subheader("2. MFCC Visualization")
 
                 fig1, ax1 = plt.subplots(figsize=(12, 4))
@@ -224,7 +237,10 @@ st.download_button(
                 st.pyplot(fig1)
                 plt.close(fig1)
 
-                # MEL SPECTROGRAM
+                # =====================================
+                # MEL SPECTROGRAM VISUALIZATION
+                # =====================================
+
                 st.divider()
                 st.subheader("3. Mel-Spectrogram Visualization")
 
@@ -263,7 +279,6 @@ st.download_button(
 
                         yamnet_model, class_names = load_yamnet()
 
-                        # YAMNet requires mono audio at 16 kHz
                         audio_16k = librosa.resample(
                             y,
                             orig_sr=sr,
@@ -286,6 +301,7 @@ st.download_button(
                         results = []
 
                         for index in top_indices:
+
                             label = class_names.iloc[index]["display_name"]
                             confidence = float(mean_scores[index])
 
@@ -301,7 +317,9 @@ st.download_button(
                         top_category = results[0]["Sound Category"]
                         top_score = results[0]["Confidence (%)"]
 
-                        st.success("YAMNet classification completed!")
+                        st.success(
+                            "YAMNet classification completed!"
+                        )
 
                         st.metric(
                             "Top Predicted Sound",
@@ -312,32 +330,50 @@ st.download_button(
                             "Model Confidence",
                             f"{top_score:.2f}%"
                         )
-                        # AUDIO CATEGORY INFORMATION
 
-st.subheader("5. Audio Category Indicator")
+                        # =====================================
+                        # AUDIO CATEGORY INDICATOR
+                        # =====================================
 
-category = top_category.lower()
+                        st.subheader("5. Audio Category Indicator")
 
-if any(word in category for word in ["scream", "screaming", "shout"]):
-    st.warning(
-        "Attention: The model detected a sound category "
-        "related to shouting or screaming. Please review the audio."
-    )
+                        category = top_category.lower()
 
-elif any(word in category for word in ["speech", "conversation"]):
-    st.info("Speech-related sound category detected.")
+                        if any(
+                            word in category
+                            for word in ["scream", "screaming", "shout"]
+                        ):
+                            st.warning(
+                                "A shouting-related sound category "
+                                "was predicted. Please review the audio."
+                            )
 
-else:
-    st.success(
-        "No shouting-related category appeared among the top predictions."
-    )
+                        elif any(
+                            word in category
+                            for word in ["speech", "conversation"]
+                        ):
+                            st.info(
+                                "A speech-related sound category was predicted."
+                            )
 
-st.caption(
-    "This is an experimental sound-category indicator, "
-    "not a verified safety assessment or emergency alert."
-)
+                        else:
+                            st.info(
+                                "No shouting-related category appeared "
+                                "among the top predictions."
+                            )
 
-                        st.subheader("Top 5 Predicted Sound Categories")
+                        st.caption(
+                            "This is an experimental sound-category "
+                            "indicator, not a verified safety assessment."
+                        )
+
+                        # =====================================
+                        # TOP 5 SOUND CATEGORIES
+                        # =====================================
+
+                        st.subheader(
+                            "6. Top 5 Predicted Sound Categories"
+                        )
 
                         st.dataframe(
                             result_df,
@@ -350,18 +386,34 @@ st.caption(
                         )
 
                         st.caption(
-                            "Confidence scores are model predictions, "
+                            "Confidence scores are model outputs, "
                             "not probabilities of an emergency."
                         )
 
+                        # =====================================
+                        # DOWNLOAD YAMNET REPORT
+                        # =====================================
+
+                        yamnet_csv = result_df.to_csv(
+                            index=False
+                        ).encode("utf-8")
+
+                        st.download_button(
+                            "Download YAMNet Classification Report",
+                            data=yamnet_csv,
+                            file_name="raksha_yamnet_report.csv",
+                            mime="text/csv"
+                        )
+
                 except Exception as model_error:
+
                     st.warning(
                         "YAMNet classification could not run: "
                         f"{model_error}"
                     )
 
                 # =====================================
-                # DOWNLOAD CSV
+                # DOWNLOAD MFCC DATA
                 # =====================================
 
                 csv_data = feature_data.to_csv(
@@ -380,6 +432,7 @@ st.caption(
                 # =====================================
 
                 if supabase and user_id:
+
                     try:
                         supabase.table("audio_history").insert({
                             "user_id": user_id,
@@ -389,12 +442,16 @@ st.caption(
                             "model_score": top_score
                         }).execute()
 
-                        st.success("Audio history saved to Supabase!")
+                        st.success(
+                            "Audio history saved to Supabase!"
+                        )
 
                     except Exception as db_error:
+
                         st.warning(
                             f"History saving error: {db_error}"
                         )
+
                 else:
                     st.info(
                         "Analysis completed. Login is required "
@@ -402,9 +459,11 @@ st.caption(
                     )
 
         except Exception as e:
+
             st.error(f"Audio Analysis Error: {e}")
 
         finally:
+
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
 
