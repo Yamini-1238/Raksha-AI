@@ -312,6 +312,30 @@ st.download_button(
                             "Model Confidence",
                             f"{top_score:.2f}%"
                         )
+                        # AUDIO CATEGORY INFORMATION
+
+st.subheader("5. Audio Category Indicator")
+
+category = top_category.lower()
+
+if any(word in category for word in ["scream", "screaming", "shout"]):
+    st.warning(
+        "Attention: The model detected a sound category "
+        "related to shouting or screaming. Please review the audio."
+    )
+
+elif any(word in category for word in ["speech", "conversation"]):
+    st.info("Speech-related sound category detected.")
+
+else:
+    st.success(
+        "No shouting-related category appeared among the top predictions."
+    )
+
+st.caption(
+    "This is an experimental sound-category indicator, "
+    "not a verified safety assessment or emergency alert."
+)
 
                         st.subheader("Top 5 Predicted Sound Categories")
 
