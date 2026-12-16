@@ -14,4 +14,4 @@ supabase
 ultralytics
 tensorflow
 tensorflow-hub
-setuptools>=70.0.0
+setuptools==80.9.0
