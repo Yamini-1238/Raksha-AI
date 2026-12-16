@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 from ultralytics import YOLO
+from datetime import datetime
+import io
 
 st.set_page_config(
     page_title="Raksha-AI Camera Monitoring",
@@ -20,7 +22,15 @@ st.info(
     "It does not identify individuals or determine danger."
 )
 
-# Load YOLO model
+# SESSION HISTORY
+if "camera_history" not in st.session_state:
+    st.session_state.camera_history = []
+
+# STORE LATEST RESULT
+if "latest_camera_result" not in st.session_state:
+    st.session_state.latest_camera_result = None
+
+# LOAD MODEL
 @st.cache_resource
 def load_model():
     return YOLO("yolov8n.pt")
@@ -32,10 +42,7 @@ uploaded_image = st.file_uploader(
 
 confidence = st.slider(
     "Detection Confidence",
-    min_value=0.10,
-    max_value=0.95,
-    value=0.40,
-    step=0.05
+    0.10, 0.95, 0.40, 0.05
 )
 
 if uploaded_image is not None:
@@ -49,7 +56,7 @@ if uploaded_image is not None:
     if st.button("Run AI Person Detection"):
 
         try:
-            with st.spinner("AI model is analyzing the image..."):
+            with st.spinner("AI model is analyzing..."):
 
                 model = load_model()
 
@@ -61,84 +68,115 @@ if uploaded_image is not None:
                 )
 
                 result = results[0]
-
-                detected_image = result.plot()
                 detected_image = cv2.cvtColor(
-                    detected_image,
+                    result.plot(),
                     cv2.COLOR_BGR2RGB
                 )
 
-                boxes = result.boxes
-                people_count = len(boxes)
+                people_count = len(result.boxes)
 
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.subheader("AI Detection Result")
-                    st.image(
-                        detected_image,
-                        use_container_width=True
+                # SAVE HISTORY
+                history_entry = {
+                    "File Name": uploaded_image.name,
+                    "People Detected": people_count,
+                    "Confidence": f"{confidence * 100:.0f}%",
+                    "Model": "YOLOv8n",
+                    "Date & Time": datetime.now().strftime(
+                        "%d-%m-%Y %H:%M:%S"
                     )
+                }
 
-                with col2:
-                    st.subheader("Detection Summary")
-
-                    st.metric(
-                        "People Detected",
-                        people_count
-                    )
-
-                    st.metric(
-                        "Detection Confidence",
-                        f"{confidence * 100:.0f}%"
-                    )
-
-                # Prepare detection details
-                detection_data = []
-
-                for box in boxes:
-                    detection_data.append({
-                        "Class": "Person",
-                        "Confidence": round(
-                            float(box.conf[0]), 3
-                        )
-                    })
-
-                if detection_data:
-                    st.subheader("Detection Details")
-                    st.dataframe(
-                        pd.DataFrame(detection_data),
-                        use_container_width=True
-                    )
-                else:
-                    st.warning(
-                        "No people detected in this image."
-                    )
-
-                st.success("AI image analysis completed!")
-
-                st.caption(
-                    "Detection results may be inaccurate. "
-                    "They do not establish suspicious behaviour "
-                    "or indicate an emergency."
+                st.session_state.camera_history.append(
+                    history_entry
                 )
 
-                # Download result
-                result_image = Image.fromarray(detected_image)
-
-                import io
-                output = io.BytesIO()
-                result_image.save(output, format="PNG")
-
-                st.download_button(
-                    "Download Detection Image",
-                    data=output.getvalue(),
-                    file_name="raksha_detection_result.png",
-                    mime="image/png"
-                )
+                st.session_state.latest_camera_result = {
+                    "image": detected_image,
+                    "count": people_count
+                }
 
         except Exception as e:
             st.error(f"Camera Analysis Error: {e}")
 
+# SHOW LATEST RESULT
+if st.session_state.latest_camera_result is not None:
+
+    latest = st.session_state.latest_camera_result
+
+    st.success("AI image analysis completed!")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.subheader("AI Detection Result")
+        st.image(
+            latest["image"],
+            use_container_width=True
+        )
+
+    with col2:
+        st.subheader("Detection Summary")
+        st.metric("People Detected", latest["count"])
+        st.metric("Model", "YOLOv8n")
+
+    output = io.BytesIO()
+    Image.fromarray(latest["image"]).save(output, format="PNG")
+
+    st.download_button(
+        "Download Detection Image",
+        data=output.getvalue(),
+        file_name="raksha_detection_result.png",
+        mime="image/png"
+    )
+
+# CAMERA HISTORY
+st.divider()
+st.header("📈 Camera Monitoring History")
+
+history = st.session_state.camera_history
+
+if history:
+
+    history_df = pd.DataFrame(history)
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.metric("Total Images Analyzed", len(history_df))
+
+    with col2:
+        st.metric(
+            "Total People Detected",
+            int(history_df["People Detected"].sum())
+        )
+
+    st.dataframe(
+        history_df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    csv_data = history_df.to_csv(index=False).encode("utf-8")
+
+    st.download_button(
+        "📥 Download Camera History",
+        data=csv_data,
+        file_name="raksha_camera_history.csv",
+        mime="text/csv"
+    )
+
+    if st.button("Clear Camera History"):
+        st.session_state.camera_history = []
+        st.session_state.latest_camera_result = None
+        st.rerun()
+
 else:
-    st.warning("Please upload a test image.")
+    st.info(
+        "No history yet. Upload an image and run AI Person Detection."
+    )
+
+st.divider()
+
+st.caption(
+    "Raksha-AI | Camera Monitoring | YOLOv8"
+)
