@@ -525,7 +525,7 @@ if st.session_state.user is None:
 
 
 # =====================================
-# DASHBOARD
+# MAIN DASHBOARD
 # =====================================
 
 st.divider()
@@ -601,11 +601,11 @@ with col2:
         st.subheader("📹 Computer Vision")
 
         st.write(
-            "Detect people and visualize pose keypoints in test images."
+            "Detect people in test images using YOLO."
         )
 
         st.caption(
-            "Technology: YOLOv8 Pose • OpenCV"
+            "Technology: YOLOv8 • OpenCV"
         )
 
         st.page_link(
@@ -671,7 +671,7 @@ with col2:
     st.metric("Audio Model", "YAMNet")
 
 with col3:
-    st.metric("Vision Model", "YOLOv8 Pose")
+    st.metric("Vision Model", "YOLOv8")
 
 
 with st.expander("🗺️ SafeRoute Analysis"):
@@ -699,90 +699,306 @@ with st.expander("🎙️ Audio Analysis"):
 with st.expander("📹 Computer Vision"):
 
     st.write(
-        "Uses YOLOv8 Pose to detect people and visualize keypoints."
+        "Uses YOLO to detect people in uploaded images."
     )
 
     st.info(
-        "Pose detection does not determine a person's intentions."
+        "Person detection does not determine a person's intentions."
     )
 
 
 # =====================================
-# CENTRAL AI ACTIVITY DASHBOARD
+# CENTRAL AI INTELLIGENCE DASHBOARD
 # =====================================
 
 st.divider()
 
-st.header("📊 Central AI Activity Dashboard")
+st.header("🧠 Central AI Intelligence Dashboard")
 
-audio_history = st.session_state.get(
-    "audio_history",
-    []
+st.caption(
+    "Unified overview of Raksha-AI modules and their recorded activity."
 )
 
-camera_history = st.session_state.get(
-    "camera_history",
-    []
+user_id = st.session_state.user.id
+
+audio_records = []
+camera_records = []
+
+# -------------------------------------
+# FETCH AUDIO HISTORY
+# -------------------------------------
+
+try:
+
+    audio_response = (
+        supabase.table("audio_history")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    audio_records = audio_response.data or []
+
+except Exception as e:
+
+    st.warning(f"Audio history unavailable: {e}")
+
+
+# -------------------------------------
+# FETCH CAMERA HISTORY
+# -------------------------------------
+
+try:
+
+    camera_response = (
+        supabase.table("camera_history")
+        .select("*")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .execute()
+    )
+
+    camera_records = camera_response.data or []
+
+except Exception as e:
+
+    st.warning(f"Camera history unavailable: {e}")
+
+
+# -------------------------------------
+# KPI METRICS
+# -------------------------------------
+
+total_audio = len(audio_records)
+total_camera = len(camera_records)
+
+total_people = sum(
+    int(record.get("people_detected") or 0)
+    for record in camera_records
 )
 
-col1, col2 = st.columns(2)
+total_activities = total_audio + total_camera
+
+col1, col2, col3, col4 = st.columns(4)
 
 with col1:
-
-    st.metric(
-        "🎙️ Audio Analyses",
-        len(audio_history)
-    )
+    st.metric("Total AI Activities", total_activities)
 
 with col2:
+    st.metric("🎙️ Audio Analyses", total_audio)
 
-    st.metric(
-        "📹 Camera Analyses",
-        len(camera_history)
-    )
+with col3:
+    st.metric("📹 Camera Analyses", total_camera)
+
+with col4:
+    st.metric("People Detected", total_people)
 
 
-st.subheader("🎙️ Recent Audio Activity")
+# -------------------------------------
+# MODULE STATUS
+# -------------------------------------
 
-if audio_history:
+st.divider()
 
-    audio_df = pd.DataFrame(audio_history)
+st.subheader("⚙️ AI Module Status")
+
+status1, status2, status3 = st.columns(3)
+
+with status1:
+    st.success("🗺️ SafeRoute\n\nPrototype available")
+
+with status2:
+    st.success("🎙️ Audio AI\n\nYAMNet integrated")
+
+with status3:
+    st.success("📹 Camera AI\n\nYOLO integrated")
+
+
+# -------------------------------------
+# AUDIO ANALYTICS
+# -------------------------------------
+
+st.divider()
+
+st.subheader("🎙️ Audio Intelligence Analytics")
+
+if audio_records:
+
+    audio_df = pd.DataFrame(audio_records)
+
+    if "top_sound_category" in audio_df.columns:
+
+        category_data = (
+            audio_df["top_sound_category"]
+            .fillna("Unknown")
+            .value_counts()
+        )
+
+        st.write("**Sound Category Distribution**")
+        st.bar_chart(category_data)
+
+    if "model_score" in audio_df.columns:
+
+        scores = pd.to_numeric(
+            audio_df["model_score"],
+            errors="coerce"
+        ).dropna()
+
+        if not scores.empty:
+
+            average_score = scores.mean()
+
+            if average_score <= 1:
+                average_score *= 100
+
+            st.metric(
+                "Average Model Score",
+                f"{average_score:.2f}%"
+            )
+
+    st.write("**Recent Audio Records**")
 
     st.dataframe(
-        audio_df.tail(5).iloc[::-1],
+        audio_df.head(5),
         use_container_width=True,
         hide_index=True
     )
 
 else:
 
-    st.caption(
-        "No audio activity in this session."
-    )
+    st.info("No permanently saved audio records found.")
 
 
-st.subheader("📹 Recent Camera Activity")
+# -------------------------------------
+# CAMERA ANALYTICS
+# -------------------------------------
 
-if camera_history:
+st.divider()
 
-    camera_df = pd.DataFrame(camera_history)
+st.subheader("📹 Camera Intelligence Analytics")
+
+if camera_records:
+
+    camera_df = pd.DataFrame(camera_records)
+
+    if "people_detected" in camera_df.columns:
+
+        camera_df["people_detected"] = pd.to_numeric(
+            camera_df["people_detected"],
+            errors="coerce"
+        ).fillna(0)
+
+        st.write("**People Detection History**")
+
+        if "created_at" in camera_df.columns:
+
+            st.bar_chart(
+                camera_df.set_index("created_at")[
+                    "people_detected"
+                ]
+            )
+
+        else:
+
+            st.bar_chart(
+                camera_df["people_detected"]
+            )
+
+    st.write("**Recent Camera Records**")
 
     st.dataframe(
-        camera_df.tail(5).iloc[::-1],
+        camera_df.head(5),
         use_container_width=True,
         hide_index=True
     )
 
 else:
 
-    st.caption(
-        "No camera activity in this session."
+    st.info("No permanently saved camera records found.")
+
+
+# -------------------------------------
+# COMBINED AI ACTIVITY TIMELINE
+# -------------------------------------
+
+st.divider()
+
+st.subheader("📊 Combined AI Activity Timeline")
+
+timeline = []
+
+for record in audio_records:
+
+    timeline.append({
+        "Module": "Audio AI",
+        "File": record.get("file_name", "Unknown"),
+        "Activity": record.get(
+            "top_sound_category",
+            "Audio analyzed"
+        ),
+        "Date": record.get("created_at", "")
+    })
+
+for record in camera_records:
+
+    timeline.append({
+        "Module": "Camera AI",
+        "File": record.get("file_name", "Unknown"),
+        "Activity": (
+            str(record.get("people_detected", 0))
+            + " people detected"
+        ),
+        "Date": record.get("created_at", "")
+    })
+
+
+if timeline:
+
+    timeline_df = pd.DataFrame(timeline)
+
+    timeline_df = timeline_df.sort_values(
+        "Date",
+        ascending=False
     )
 
+    st.dataframe(
+        timeline_df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+else:
+
+    st.info("No AI activity is available yet.")
+
+
+# -------------------------------------
+# DOWNLOAD REPORT
+# -------------------------------------
+
+if timeline:
+
+    report_csv = timeline_df.to_csv(
+        index=False
+    ).encode("utf-8")
+
+    st.download_button(
+        "📥 Download Central AI Report",
+        data=report_csv,
+        file_name="raksha_ai_central_report.csv",
+        mime="text/csv"
+    )
+
+
+# -------------------------------------
+# IMPORTANT NOTICE
+# -------------------------------------
 
 st.info(
-    "This dashboard currently displays session-based activity. "
-    "Permanent history will be connected to Supabase in the next step."
+    "AI scores are model outputs, not verified emergency probabilities. "
+    "SafeRoute does not guarantee a safe journey. "
+    "This dashboard does not contact emergency services."
 )
 
 
@@ -790,15 +1006,17 @@ st.info(
 # PROJECT STATUS
 # =====================================
 
+st.divider()
+
 st.header("📊 Project Development")
 
 status_data = {
     "SafeRoute": "Implemented prototype",
     "Audio Classification": "YAMNet integration",
     "Person Detection": "YOLO integration",
-    "Pose Estimation": "Pose model integration",
     "Emergency Contacts": "Prototype",
-    "Emergency Alert": "Demo only"
+    "Emergency Alert": "Demo only",
+    "Central AI Dashboard": "Analytics integration"
 }
 
 for feature, status in status_data.items():
