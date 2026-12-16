@@ -21,8 +21,25 @@ st.subheader("Edge-Acoustic Feature Analysis")
 
 st.info(
     "Prototype only: This module extracts MFCC and "
-    "Mel-Spectrogram features. It does not detect real emergencies."
+    "Mel-Spectrogram features and predicts general sound "
+    "categories using YAMNet. It does not confirm emergencies."
 )
+
+# =====================================
+# YAMNET MODEL
+# =====================================
+
+@st.cache_resource(show_spinner=False)
+def load_yamnet():
+    import tensorflow_hub as hub
+
+    model = hub.load("https://tfhub.dev/google/yamnet/1")
+
+    class_map_path = model.class_map_path().numpy().decode("utf-8")
+    class_names = pd.read_csv(class_map_path)
+
+    return model, class_names
+
 
 # =====================================
 # OPTIONAL SUPABASE CONNECTION
@@ -41,7 +58,6 @@ try:
     refresh_token = st.session_state.get("refresh_token")
 
     if supabase_url and supabase_key and user and access_token and refresh_token:
-
         supabase = create_client(supabase_url, supabase_key)
         supabase.auth.set_session(access_token, refresh_token)
 
@@ -105,9 +121,11 @@ if audio_file is not None:
     if st.button("Run Audio Feature Analysis"):
 
         temp_path = None
+        top_category = "Classification unavailable"
+        top_score = None
 
         try:
-            with st.spinner("Analyzing audio features..."):
+            with st.spinner("Analyzing audio..."):
 
                 suffix = os.path.splitext(audio_file.name)[1]
 
@@ -115,7 +133,6 @@ if audio_file is not None:
                     delete=False,
                     suffix=suffix
                 ) as temp_file:
-
                     temp_file.write(audio_file.getvalue())
                     temp_path = temp_file.name
 
@@ -128,10 +145,7 @@ if audio_file is not None:
                 if len(y) == 0:
                     raise ValueError("Audio file is empty.")
 
-                duration = librosa.get_duration(
-                    y=y,
-                    sr=sr
-                )
+                duration = librosa.get_duration(y=y, sr=sr)
 
                 # MFCC EXTRACTION
                 mfcc = librosa.feature.mfcc(
@@ -149,7 +163,7 @@ if audio_file is not None:
                     "Average Value": mfcc_mean
                 })
 
-                # MEL SPECTROGRAM EXTRACTION
+                # MEL SPECTROGRAM
                 mel_spec = librosa.feature.melspectrogram(
                     y=y,
                     sr=sr,
@@ -166,16 +180,10 @@ if audio_file is not None:
                 col1, col2 = st.columns(2)
 
                 with col1:
-                    st.metric(
-                        "Audio Duration",
-                        f"{duration:.2f} seconds"
-                    )
+                    st.metric("Audio Duration", f"{duration:.2f} seconds")
 
                 with col2:
-                    st.metric(
-                        "Sample Rate",
-                        f"{sr} Hz"
-                    )
+                    st.metric("Sample Rate", f"{sr} Hz")
 
                 # MFCC TABLE
                 st.divider()
@@ -204,7 +212,7 @@ if audio_file is not None:
                 st.pyplot(fig1)
                 plt.close(fig1)
 
-                # MEL SPECTROGRAM VISUALIZATION
+                # MEL SPECTROGRAM
                 st.divider()
                 st.subheader("3. Mel-Spectrogram Visualization")
 
@@ -219,6 +227,7 @@ if audio_file is not None:
                 )
 
                 ax2.set_title("Mel-Spectrogram")
+
                 fig2.colorbar(
                     image,
                     ax=ax2,
@@ -228,7 +237,97 @@ if audio_file is not None:
                 st.pyplot(fig2)
                 plt.close(fig2)
 
-                # DOWNLOAD MFCC DATA
+                # =====================================
+                # YAMNET SOUND CLASSIFICATION
+                # =====================================
+
+                st.divider()
+                st.subheader("4. 🤖 YAMNet AI Sound Classification")
+
+                try:
+                    with st.spinner(
+                        "Loading YAMNet model and classifying audio..."
+                    ):
+
+                        yamnet_model, class_names = load_yamnet()
+
+                        # YAMNet requires mono audio at 16 kHz
+                        audio_16k = librosa.resample(
+                            y,
+                            orig_sr=sr,
+                            target_sr=16000
+                        ).astype(np.float32)
+
+                        scores, embeddings, spectrogram = yamnet_model(
+                            audio_16k
+                        )
+
+                        mean_scores = np.mean(
+                            scores.numpy(),
+                            axis=0
+                        )
+
+                        top_indices = np.argsort(
+                            mean_scores
+                        )[-5:][::-1]
+
+                        results = []
+
+                        for index in top_indices:
+                            label = class_names.iloc[index]["display_name"]
+                            confidence = float(mean_scores[index])
+
+                            results.append({
+                                "Sound Category": label,
+                                "Confidence (%)": round(
+                                    confidence * 100, 2
+                                )
+                            })
+
+                        result_df = pd.DataFrame(results)
+
+                        top_category = results[0]["Sound Category"]
+                        top_score = results[0]["Confidence (%)"]
+
+                        st.success("YAMNet classification completed!")
+
+                        st.metric(
+                            "Top Predicted Sound",
+                            top_category
+                        )
+
+                        st.metric(
+                            "Model Confidence",
+                            f"{top_score:.2f}%"
+                        )
+
+                        st.subheader("Top 5 Predicted Sound Categories")
+
+                        st.dataframe(
+                            result_df,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                        st.bar_chart(
+                            result_df.set_index("Sound Category")
+                        )
+
+                        st.caption(
+                            "Confidence scores are model predictions, "
+                            "not probabilities of an emergency."
+                        )
+
+                except Exception as model_error:
+                    st.warning(
+                        "YAMNet classification could not run: "
+                        f"{model_error}"
+                    )
+
+                # =====================================
+                # DOWNLOAD CSV
+                # =====================================
+
                 csv_data = feature_data.to_csv(
                     index=False
                 ).encode("utf-8")
@@ -240,20 +339,21 @@ if audio_file is not None:
                     mime="text/csv"
                 )
 
-                # SAVE HISTORY IF LOGGED IN
+                # =====================================
+                # SAVE HISTORY
+                # =====================================
+
                 if supabase and user_id:
                     try:
                         supabase.table("audio_history").insert({
                             "user_id": user_id,
                             "file_name": audio_file.name,
                             "duration_seconds": float(duration),
-                            "top_sound_category": "MFCC and Mel-Spectrogram Extracted",
-                            "model_score": None
+                            "top_sound_category": top_category,
+                            "model_score": top_score
                         }).execute()
 
-                        st.success(
-                            "Audio history saved to Supabase!"
-                        )
+                        st.success("Audio history saved to Supabase!")
 
                     except Exception as db_error:
                         st.warning(
@@ -264,11 +364,6 @@ if audio_file is not None:
                         "Analysis completed. Login is required "
                         "to save this result permanently."
                     )
-
-                st.caption(
-                    "These are audio features, not an ML distress "
-                    "classification or emergency alert."
-                )
 
         except Exception as e:
             st.error(f"Audio Analysis Error: {e}")
