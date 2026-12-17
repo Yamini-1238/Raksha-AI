@@ -53,9 +53,9 @@ st.divider()
 
 st.info(
     "Explore alternative walking routes and compare available "
-    "OpenStreetMap road-lighting and mapped streetlight locations. "
-    "Actual live streetlight ON/OFF status is not yet connected. "
-    "This prototype does not guarantee personal safety."
+    "OpenStreetMap road-lighting records and mapped streetlight "
+    "locations. Actual live streetlight ON/OFF status is not "
+    "connected. This prototype does not guarantee personal safety."
 )
 
 # ==========================================
@@ -63,7 +63,7 @@ st.info(
 # ==========================================
 
 HEADERS = {
-    "User-Agent": "RakshaAI-SafeRoute/3.0 (prototype)"
+    "User-Agent": "RakshaAI-SafeRoute/4.0"
 }
 
 ROUTING_URL = (
@@ -76,11 +76,7 @@ OVERPASS_SERVERS = [
     "https://overpass.kumi.systems/api/interpreter"
 ]
 
-ROUTE_COLORS = [
-    "blue",
-    "green",
-    "orange"
-]
+ROUTE_COLORS = ["blue", "green", "orange"]
 
 # ==========================================
 # 4. SESSION STATE
@@ -108,13 +104,10 @@ def get_coordinates(place):
     )
 
     response.raise_for_status()
-
     results = response.json()
 
     if not results:
-        raise ValueError(
-            f"Location not found: {place}"
-        )
+        raise ValueError(f"Location not found: {place}")
 
     return (
         float(results[0]["lat"]),
@@ -148,15 +141,11 @@ def get_walking_routes(start, destination):
     )
 
     response.raise_for_status()
-
     result = response.json()
 
     if result.get("code") != "Ok":
         raise ValueError(
-            result.get(
-                "message",
-                "Walking route service could not find a route."
-            )
+            result.get("message", "Walking route not found.")
         )
 
     routes = []
@@ -182,9 +171,7 @@ def get_walking_routes(start, destination):
         })
 
     if not routes:
-        raise ValueError(
-            "No walking routes were returned."
-        )
+        raise ValueError("No walking routes were returned.")
 
     return routes
 
@@ -192,7 +179,7 @@ def get_walking_routes(start, destination):
 # 7. ROUTE SAMPLING
 # ==========================================
 
-def sample_route_points(points, maximum=8):
+def sample_route_points(points, maximum=12):
 
     if len(points) <= maximum:
         return points
@@ -202,13 +189,10 @@ def sample_route_points(points, maximum=8):
         for i in range(maximum)
     ]
 
-    return [
-        points[index]
-        for index in indexes
-    ]
+    return [points[index] for index in indexes]
 
 # ==========================================
-# 8. DELHI STREET LIGHTING ANALYSIS
+# 8. STREET LIGHTING ANALYSIS
 # ==========================================
 
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -216,33 +200,37 @@ def get_lighting_data(points):
 
     samples = sample_route_points(
         points,
-        maximum=8
+        maximum=12
     )
 
-    road_queries = []
-    lamp_queries = []
+    query_parts = []
 
     for lat, lon in samples:
 
-        # Roads with lighting tags
-        road_queries.append(
-            f'way(around:80,{lat},{lon})'
+        # Roads with lighting information
+        query_parts.append(
+            f'way(around:250,{lat},{lon})'
             '["highway"]["lit"];'
         )
 
-        # Individual mapped streetlight poles
-        lamp_queries.append(
-            f'node(around:80,{lat},{lon})'
+        # Streetlight poles - OSM tag option 1
+        query_parts.append(
+            f'node(around:250,{lat},{lon})'
             '["highway"="street_lamp"];'
         )
 
+        # Streetlight poles - OSM tag option 2
+        query_parts.append(
+            f'node(around:250,{lat},{lon})'
+            '["man_made"="street_lamp"];'
+        )
+
     query = (
-        "[out:json][timeout:40];"
+        "[out:json][timeout:60];"
         "("
-        + "".join(road_queries)
-        + "".join(lamp_queries)
+        + "".join(query_parts)
         + ");"
-        "out geom;"
+        "out body geom;"
     )
 
     result = None
@@ -256,11 +244,10 @@ def get_lighting_data(points):
                 server,
                 data={"data": query},
                 headers=HEADERS,
-                timeout=50
+                timeout=70
             )
 
             response.raise_for_status()
-
             result = response.json()
             break
 
@@ -298,15 +285,17 @@ def get_lighting_data(points):
             continue
 
         # Individual streetlight poles
-        if (
+        is_lamp = (
             element_type == "node"
-            and tags.get("highway") == "street_lamp"
-        ):
+            and (
+                tags.get("highway") == "street_lamp"
+                or tags.get("man_made") == "street_lamp"
+            )
+        )
 
-            if (
-                "lat" not in element
-                or "lon" not in element
-            ):
+        if is_lamp:
+
+            if "lat" not in element or "lon" not in element:
                 continue
 
             unique_lamps[element_id] = {
@@ -314,22 +303,17 @@ def get_lighting_data(points):
                 "lat": float(element["lat"]),
                 "lon": float(element["lon"]),
                 "status": "Working status unknown",
-                "name": tags.get(
-                    "name",
-                    "Street lamp"
-                )
+                "name": tags.get("name", "Street lamp")
             }
 
-        # Road lighting information
-        elif element_type == "way":
+        # Road lighting records
+        elif element_type == "way" and "lit" in tags:
 
             value = str(
                 tags.get("lit", "unknown")
             ).strip().lower()
 
-            geometry = element.get(
-                "geometry", []
-            )
+            geometry = element.get("geometry", [])
 
             if len(geometry) < 2:
                 continue
@@ -341,10 +325,7 @@ def get_lighting_data(points):
                     (point["lat"], point["lon"])
                     for point in geometry
                 ],
-                "name": tags.get(
-                    "name",
-                    "Unnamed road"
-                )
+                "name": tags.get("name", "Unnamed road")
             }
 
     records = list(unique_records.values())
@@ -368,12 +349,18 @@ def get_lighting_data(points):
     known_records = yes_count + no_count
 
     lit_share = (
-        round(
-            yes_count / known_records * 100,
-            1
-        )
-        if known_records else None
+        round(yes_count / known_records * 100, 1)
+        if known_records > 0
+        else None
     )
+
+    if records or lamps:
+        status = (
+            f"{len(records)} road lighting records and "
+            f"{len(lamps)} mapped lamp locations found."
+        )
+    else:
+        status = "No mapped lighting information found."
 
     return {
         "yes": yes_count,
@@ -383,12 +370,7 @@ def get_lighting_data(points):
         "records": records,
         "lamps": lamps,
         "lit_share": lit_share,
-        "status": (
-            f"{len(records)} road lighting records and "
-            f"{len(lamps)} mapped lamp locations found"
-            if records or lamps
-            else "No mapped lighting information found"
-        ),
+        "status": status,
         "error": None
     }
 
@@ -403,14 +385,12 @@ with st.form("safe_route_form"):
     col1, col2 = st.columns(2)
 
     with col1:
-
         start = st.text_input(
             "Starting Location",
             placeholder="e.g. India Gate, New Delhi"
         )
 
     with col2:
-
         destination = st.text_input(
             "Destination",
             placeholder="e.g. Connaught Place, New Delhi"
@@ -431,17 +411,13 @@ if submitted:
 
     if not start.strip() or not destination.strip():
 
-        st.warning(
-            "Please enter both starting and destination locations."
-        )
+        st.warning("Please enter both locations.")
 
     else:
 
         try:
 
-            with st.spinner(
-                "Finding alternative walking routes..."
-            ):
+            with st.spinner("Finding alternative walking routes..."):
 
                 routes = get_walking_routes(
                     start.strip(),
@@ -449,33 +425,28 @@ if submitted:
                 )
 
             with st.spinner(
-                "Checking Delhi road lighting and mapped lamp locations..."
+                "Checking road lighting and mapped streetlights..."
             ):
 
                 for route in routes:
-
                     route["lighting"] = get_lighting_data(
                         route["points"]
                     )
 
             st.session_state.safe_route_data = routes
 
-            st.success(
-                "Walking route analysis completed!"
-            )
+            st.success("Walking route analysis completed!")
 
         except requests.RequestException:
 
             st.error(
-                "A location or routing service is temporarily "
+                "A location, routing or data service is temporarily "
                 "unavailable. Please try again later."
             )
 
         except Exception as error:
 
-            st.error(
-                f"Unable to calculate routes: {error}"
-            )
+            st.error(f"Unable to calculate routes: {error}")
 
 # ==========================================
 # 11. DISPLAY ROUTE RESULTS
@@ -486,39 +457,19 @@ routes = st.session_state.safe_route_data
 if routes:
 
     st.divider()
-
     st.header("📊 Journey Overview")
 
-    shortest = min(
-        routes,
-        key=lambda route: route["distance"]
-    )
-
-    fastest = min(
-        routes,
-        key=lambda route: route["time"]
-    )
+    shortest = min(routes, key=lambda route: route["distance"])
+    fastest = min(routes, key=lambda route: route["time"])
 
     c1, c2, c3 = st.columns(3)
 
-    c1.metric(
-        "Available Routes",
-        len(routes)
-    )
-
-    c2.metric(
-        "Shortest Distance",
-        f"{shortest['distance']:.2f} km"
-    )
-
-    c3.metric(
-        "Fastest Estimated Time",
-        f"{fastest['time']:.0f} min"
-    )
+    c1.metric("Available Routes", len(routes))
+    c2.metric("Shortest Distance", f"{shortest['distance']:.2f} km")
+    c3.metric("Fastest Estimated Time", f"{fastest['time']:.0f} min")
 
     st.caption(
-        "Walking distance and duration are estimates "
-        "returned by the routing service."
+        "Walking distance and duration are estimates from the routing service."
     )
 
     # ======================================
@@ -535,21 +486,13 @@ if routes:
 
         comparison.append({
             "Route": f"Route {index + 1}",
-            "Distance (km)": round(
-                route["distance"], 2
-            ),
-            "Estimated Time (min)": round(
-                route["time"]
-            ),
+            "Distance (km)": round(route["distance"], 2),
+            "Estimated Time (min)": round(route["time"]),
             "Lit Records": lighting["yes"],
             "Unlit Records": lighting["no"],
             "Other Records": lighting["other"],
-            "Mapped Streetlight Poles": len(
-                lighting["lamps"]
-            ),
-            "Total Road Records": len(
-                lighting["records"]
-            ),
+            "Mapped Streetlight Poles": len(lighting["lamps"]),
+            "Total Road Records": len(lighting["records"]),
             "Lit Share (%)": (
                 lighting["lit_share"]
                 if lighting["lit_share"] is not None
@@ -567,9 +510,7 @@ if routes:
 
     st.download_button(
         "⬇️ Download Route Comparison CSV",
-        data=comparison_df.to_csv(
-            index=False
-        ).encode("utf-8"),
+        data=comparison_df.to_csv(index=False).encode("utf-8"),
         file_name="raksha_ai_delhi_route_comparison.csv",
         mime="text/csv"
     )
@@ -586,17 +527,11 @@ if routes:
 
         with st.container(border=True):
 
-            st.subheader(
-                f"Route {index + 1}"
-            )
+            st.subheader(f"Route {index + 1}")
 
             col1, col2 = st.columns(2)
 
-            col1.metric(
-                "Distance",
-                f"{route['distance']:.2f} km"
-            )
-
+            col1.metric("Distance", f"{route['distance']:.2f} km")
             col2.metric(
                 "Estimated Walking Time",
                 f"{route['time']:.0f} minutes"
@@ -604,20 +539,9 @@ if routes:
 
             a, b, c = st.columns(3)
 
-            a.metric(
-                "🟢 Lit Road Records",
-                lighting["yes"]
-            )
-
-            b.metric(
-                "🔴 Unlit Road Records",
-                lighting["no"]
-            )
-
-            c.metric(
-                "🟠 Other Road Records",
-                lighting["other"]
-            )
+            a.metric("🟢 Lit Road Records", lighting["yes"])
+            b.metric("🔴 Unlit Road Records", lighting["no"])
+            c.metric("🟠 Other Road Records", lighting["other"])
 
             d, e = st.columns(2)
 
@@ -643,21 +567,18 @@ if routes:
                 )
 
                 st.caption(
-                    "This percentage applies only to known "
-                    "tagged road records, not the entire route."
+                    "This percentage applies only to known tagged "
+                    "road records, not the entire route."
                 )
 
             else:
 
                 st.warning(
-                    "Lighting share cannot be calculated "
-                    "because no known yes/no lighting records "
-                    "were found."
+                    "Lighting share cannot be calculated because "
+                    "no known yes/no lighting records were found."
                 )
 
-            st.info(
-                lighting["status"]
-            )
+            st.info(lighting["status"])
 
             if lighting["error"]:
                 st.caption(
@@ -669,7 +590,6 @@ if routes:
     # ======================================
 
     st.divider()
-
     st.header("📍 Interactive Walking Route Map")
 
     route_map = folium.Map(
@@ -679,12 +599,9 @@ if routes:
     )
 
     # Alternative route layers
-
     for index, route in enumerate(routes):
 
-        color = ROUTE_COLORS[
-            index % len(ROUTE_COLORS)
-        ]
+        color = ROUTE_COLORS[index % len(ROUTE_COLORS)]
 
         route_group = folium.FeatureGroup(
             name=f"Route {index + 1}",
@@ -704,8 +621,7 @@ if routes:
 
         route_group.add_to(route_map)
 
-    # Road lighting records
-
+    # Road lighting layer
     lighting_group = folium.FeatureGroup(
         name="Road Lighting Records",
         show=True
@@ -724,10 +640,8 @@ if routes:
 
             if record["value"] == "yes":
                 color = "green"
-
             elif record["value"] == "no":
                 color = "red"
-
             else:
                 color = "orange"
 
@@ -744,8 +658,7 @@ if routes:
 
     lighting_group.add_to(route_map)
 
-    # Individual mapped streetlight poles
-
+    # Streetlight pole layer
     lamp_group = folium.FeatureGroup(
         name="Mapped Streetlight Poles",
         show=True
@@ -763,10 +676,7 @@ if routes:
             added_lamp_ids.add(lamp["id"])
 
             folium.CircleMarker(
-                location=(
-                    lamp["lat"],
-                    lamp["lon"]
-                ),
+                location=(lamp["lat"], lamp["lon"]),
                 radius=5,
                 color="blue",
                 fill=True,
@@ -781,27 +691,19 @@ if routes:
     lamp_group.add_to(route_map)
 
     # Start and destination markers
-
     folium.Marker(
         routes[0]["points"][0],
         tooltip="Starting Location",
-        icon=folium.Icon(
-            color="green",
-            icon="play"
-        )
+        icon=folium.Icon(color="green", icon="play")
     ).add_to(route_map)
 
     folium.Marker(
         routes[0]["points"][-1],
         tooltip="Destination",
-        icon=folium.Icon(
-            color="red",
-            icon="flag"
-        )
+        icon=folium.Icon(color="red", icon="flag")
     ).add_to(route_map)
 
-    # Fit map to route bounds
-
+    # Fit map bounds
     all_points = []
 
     for route in routes:
@@ -809,12 +711,9 @@ if routes:
 
     route_map.fit_bounds(all_points)
 
-    folium.LayerControl(
-        collapsed=False
-    ).add_to(route_map)
+    folium.LayerControl(collapsed=False).add_to(route_map)
 
     # Render map once
-
     st_folium(
         route_map,
         width=None,
@@ -842,32 +741,70 @@ if routes:
     # ======================================
 
     st.divider()
-
     st.header("🔍 Other Safety Information")
+
+    all_records = {}
+    all_lamps = {}
+
+    for route in routes:
+
+        lighting = route["lighting"]
+
+        for record in lighting["records"]:
+            all_records[record["id"]] = record
+
+        for lamp in lighting["lamps"]:
+            all_lamps[lamp["id"]] = lamp
+
+    total_lit = sum(
+        record["value"] == "yes"
+        for record in all_records.values()
+    )
+
+    total_unlit = sum(
+        record["value"] == "no"
+        for record in all_records.values()
+    )
+
+    total_lamps = len(all_lamps)
+    total_records = len(all_records)
 
     c1, c2, c3 = st.columns(3)
 
-    c1.metric(
-        "Street Lighting",
-        "OSM Records"
+    c1.metric("Mapped Streetlight Poles", total_lamps)
+    c2.metric("Roads Tagged Lit", total_lit)
+    c3.metric("Roads Tagged Unlit", total_unlit)
+
+    st.caption(
+        f"Unique road lighting records: {total_records} | "
+        f"Mapped streetlight locations: {total_lamps}"
     )
 
-    c2.metric(
-        "Live Crowd Density",
-        "Unavailable"
-    )
+    if total_records > 0 or total_lamps > 0:
 
-    c3.metric(
-        "Verified Crime Data",
-        "Unavailable"
-    )
+        st.success(
+            "OpenStreetMap lighting information was found "
+            "near at least one route."
+        )
+
+    else:
+
+        st.warning(
+            "No mapped streetlight or road-lighting records "
+            "were found near these routes. This does not mean "
+            "streetlights are absent."
+        )
+
+    c1, c2 = st.columns(2)
+
+    c1.metric("Live Crowd Density", "Unavailable")
+    c2.metric("Verified Crime Data", "Unavailable")
 
     st.warning(
         "OpenStreetMap information may be incomplete or outdated. "
-        "Mapped streetlight poles do not confirm working condition. "
-        "A lit=yes tag does not confirm actual illumination at "
-        "the time of travel. Missing data does not mean a road "
-        "is safe or unsafe."
+        "Mapped poles do not confirm working condition. "
+        "A lit=yes tag does not confirm actual illumination. "
+        "Live PWD/NDMC streetlight status is not connected yet."
     )
 
     # ======================================
@@ -875,7 +812,6 @@ if routes:
     # ======================================
 
     st.divider()
-
     st.header("📌 Route Insights")
 
     shortest_index = routes.index(shortest) + 1
@@ -901,7 +837,6 @@ if routes:
 # ==========================================
 
 st.divider()
-
 st.header("🚀 Future Development")
 
 future_features = [
@@ -923,7 +858,7 @@ for feature in future_features:
 st.divider()
 
 st.caption(
-    "🛡️ Raksha-AI SafeRoute | Delhi Prototype Version 3.0"
+    "🛡️ Raksha-AI SafeRoute | Delhi Prototype Version 4.0"
 )
 
 st.caption(
