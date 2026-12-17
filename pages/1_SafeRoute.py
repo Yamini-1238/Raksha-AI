@@ -1,9 +1,9 @@
 
 import streamlit as st
 import folium
-import osmnx as ox
-import networkx as nx
+import requests
 from streamlit_folium import st_folium
+from urllib.parse import quote
 
 st.set_page_config(
     page_title="Raksha-AI SafeRoute",
@@ -15,52 +15,92 @@ st.title("🛡️ Raksha-AI SafeRoute")
 st.subheader("AI-Based Safety-Aware Walking Navigation")
 
 st.info(
-    "Raksha-AI analyses available road lighting information. "
-    "Crowd density and verified real-time safety data are "
-    "not yet integrated. No route guarantees safety."
+    "Walking routes are requested from an external routing service. "
+    "Lighting, crowd density and verified crime data are not yet "
+    "available. No route guarantees personal safety."
 )
-
-# OSM settings
-ox.settings.use_cache = True
-ox.settings.log_console = False
-ox.settings.timeout = 180
 
 # Session state
 if "safe_route_data" not in st.session_state:
     st.session_state.safe_route_data = None
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
-def get_walking_graph(north, south, east, west):
-    """Download and cache walking road network."""
+def get_coordinates(place):
+    """Convert a location name into latitude and longitude."""
 
-    errors = []
+    url = "https://nominatim.openstreetmap.org/search"
 
-    servers = [
-        "https://overpass-api.de/api",
-        "https://overpass.kumi.systems/api"
+    response = requests.get(
+        url,
+        params={
+            "q": place,
+            "format": "json",
+            "limit": 1
+        },
+        headers={
+            "User-Agent": "RakshaAI-SafeRoute/1.0"
+        },
+        timeout=30
+    )
+
+    response.raise_for_status()
+    results = response.json()
+
+    if not results:
+        raise ValueError(
+            f"Location not found: {place}"
+        )
+
+    return (
+        float(results[0]["lat"]),
+        float(results[0]["lon"])
+    )
+
+
+def get_walking_route(start, destination):
+    """Request a pedestrian route from the routing service."""
+
+    start_lat, start_lon = get_coordinates(start)
+    end_lat, end_lon = get_coordinates(destination)
+
+    # OSRM-compatible public foot-routing service
+    url = (
+        "https://routing.openstreetmap.de/"
+        "routed-foot/route/v1/driving/"
+        f"{start_lon},{start_lat};{end_lon},{end_lat}"
+    )
+
+    response = requests.get(
+        url,
+        params={
+            "overview": "full",
+            "geometries": "geojson",
+            "steps": "false"
+        },
+        timeout=60
+    )
+
+    response.raise_for_status()
+    result = response.json()
+
+    if result.get("code") != "Ok" or not result.get("routes"):
+        raise ValueError(
+            "No walking route is available for these locations."
+        )
+
+    route = result["routes"][0]
+
+    # GeoJSON coordinates are [longitude, latitude]
+    points = [
+        (coordinate[1], coordinate[0])
+        for coordinate in route["geometry"]["coordinates"]
     ]
 
-    for server in servers:
-        try:
-            ox.settings.overpass_url = server
-
-            graph = ox.graph_from_bbox(
-                bbox=(west, south, east, north),
-                network_type="walk",
-                simplify=True
-            )
-
-            if graph.number_of_nodes() > 0:
-                return graph
-
-        except Exception as error:
-            errors.append(f"{server}: {str(error)[:180]}")
-
-    raise RuntimeError(
-        "Road data servers are currently unavailable. "
-        + " | ".join(errors)
-    )
+    return {
+        "points": points,
+        "distance": route["distance"] / 1000,
+        "time": route["duration"] / 60
+    }
 
 
 # Location form
@@ -92,119 +132,20 @@ if find_route:
     else:
         try:
             with st.spinner(
-                "Finding roads and analysing available data..."
+                "Finding your walking route..."
             ):
 
-                start_point = ox.geocode(start)
-                end_point = ox.geocode(destination)
-
-                if not start_point or not end_point:
-                    raise ValueError(
-                        "Location not found. Check your location names."
-                    )
-
-                north = max(
-                    start_point[0], end_point[0]
-                ) + 0.01
-
-                south = min(
-                    start_point[0], end_point[0]
-                ) - 0.01
-
-                east = max(
-                    start_point[1], end_point[1]
-                ) + 0.01
-
-                west = min(
-                    start_point[1], end_point[1]
-                ) - 0.01
-
-                graph = get_walking_graph(
-                    north, south, east, west
+                st.session_state.safe_route_data = (
+                    get_walking_route(start, destination)
                 )
 
-                origin = ox.distance.nearest_nodes(
-                    graph,
-                    start_point[1],
-                    start_point[0]
-                )
-
-                target = ox.distance.nearest_nodes(
-                    graph,
-                    end_point[1],
-                    end_point[0]
-                )
-
-                route = ox.routing.shortest_path(
-                    graph,
-                    origin,
-                    target,
-                    weight="length"
-                )
-
-                if route is None:
-                    raise ValueError(
-                        "No walking route found between these locations."
-                    )
-
-                points = [
-                    (
-                        graph.nodes[node]["y"],
-                        graph.nodes[node]["x"]
-                    )
-                    for node in route
-                ]
-
-                route_edges = ox.routing.route_to_gdf(
-                    graph,
-                    route
-                )
-
-                distance = (
-                    route_edges["length"].sum() / 1000
-                )
-
-                walking_time = (
-                    distance / 4.5
-                ) * 60
-
-                # Lighting analysis
-                lit = 0
-                unlit = 0
-                unknown = 0
-
-                for u, v in zip(route[:-1], route[1:]):
-
-                    edge_data = graph.get_edge_data(u, v)
-
-                    values = [
-                        str(edge.get("lit", "")).lower()
-                        for edge in edge_data.values()
-                    ]
-
-                    if "yes" in values:
-                        lit += 1
-                    elif "no" in values:
-                        unlit += 1
-                    else:
-                        unknown += 1
-
-                st.session_state.safe_route_data = {
-                    "points": points,
-                    "distance": distance,
-                    "time": walking_time,
-                    "lit": lit,
-                    "unlit": unlit,
-                    "unknown": unknown
-                }
+        except requests.RequestException as error:
+            st.error(
+                f"Routing service connection error: {error}"
+            )
 
         except Exception as error:
             st.error(f"Route Error: {error}")
-
-            st.info(
-                "Please try again later. Road data providers "
-                "may be temporarily unavailable."
-            )
 
 
 # Display route
@@ -227,30 +168,20 @@ if data:
         f"{data['time']:.0f} minutes"
     )
 
-    st.divider()
-    st.subheader("💡 Street Lighting Analysis")
+    st.subheader("💡 Safety Information")
 
-    col1, col2, col3 = st.columns(3)
+    st.info(
+        "Street-lighting information is currently unavailable "
+        "for this route."
+    )
 
-    col1.metric("Marked Lit", data["lit"])
-    col2.metric("Marked Unlit", data["unlit"])
-    col3.metric("Unknown", data["unknown"])
-
-    if data["unlit"] > 0:
-        st.warning(
-            "Some route segments are marked as unlit "
-            "in OpenStreetMap data."
-        )
-
-    if data["unknown"] > 0:
-        st.info(
-            "Lighting information is missing for some road "
-            "segments. Unknown does not mean safe."
-        )
+    st.metric("Verified Lighting Segments", "Unknown")
+    st.metric("Crowd Density", "Unknown")
+    st.metric("Verified Crime Data", "Unavailable")
 
     st.caption(
-        "This analysis uses mapped lighting tags only. "
-        "It does not verify actual street conditions."
+        "The route is based on available pedestrian-routing data. "
+        "It is not a safety-verified or safety-ranked route."
     )
 
     # Map
@@ -294,14 +225,13 @@ st.divider()
 
 st.subheader("🚧 Upcoming Safety Features")
 
-st.write("✅ Walking route calculation")
-st.write("✅ Available street-lighting analysis")
+st.write("🔄 Verified street-lighting integration")
 st.write("🔄 Crowd density integration")
 st.write("🔄 Isolated road analysis")
 st.write("🔄 Safety-weighted alternative routes")
 
 st.warning(
-    "Raksha-AI is currently a prototype. "
-    "Do not rely on its route assessment as an emergency "
-    "or personal-safety guarantee."
+    "Raksha-AI is a prototype. Routing availability depends "
+    "on external services. Do not rely on this app as an "
+    "emergency service or personal-safety guarantee."
 )
