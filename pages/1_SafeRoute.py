@@ -3,21 +3,20 @@ import streamlit as st
 import folium
 import requests
 import pandas as pd
+import sqlite3
+from pathlib import Path
+from datetime import datetime
 from streamlit_folium import st_folium
 
-# ==========================================
+# ==================================================
 # 1. PAGE CONFIGURATION
-# ==========================================
+# ==================================================
 
 st.set_page_config(
     page_title="Raksha-AI | SafeRoute",
     page_icon="🛡️",
     layout="wide"
 )
-
-# ==========================================
-# 2. PROFESSIONAL UI
-# ==========================================
 
 st.markdown("""
 <style>
@@ -52,18 +51,18 @@ st.markdown(
 st.divider()
 
 st.info(
-    "Explore alternative walking routes and compare available "
-    "OpenStreetMap road-lighting records and mapped streetlight "
-    "locations. Actual live streetlight ON/OFF status is not "
-    "connected. This prototype does not guarantee personal safety."
+    "Explore alternative walking routes, available OpenStreetMap "
+    "lighting records and community streetlight fault reports. "
+    "Live municipal streetlight status is not connected. "
+    "This prototype does not guarantee personal safety."
 )
 
-# ==========================================
-# 3. CONSTANTS
-# ==========================================
+# ==================================================
+# 2. CONSTANTS AND DATABASE
+# ==================================================
 
 HEADERS = {
-    "User-Agent": "RakshaAI-SafeRoute/4.0"
+    "User-Agent": "RakshaAI-SafeRoute/5.0"
 }
 
 ROUTING_URL = (
@@ -78,16 +77,43 @@ OVERPASS_SERVERS = [
 
 ROUTE_COLORS = ["blue", "green", "orange"]
 
-# ==========================================
-# 4. SESSION STATE
-# ==========================================
+DB_PATH = Path(__file__).resolve().parent.parent / "raksha_reports.db"
+
+
+def get_db_connection():
+    return sqlite3.connect(str(DB_PATH))
+
+
+def initialize_database():
+
+    with get_db_connection() as connection:
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS streetlight_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                location TEXT NOT NULL,
+                problem TEXT NOT NULL,
+                description TEXT,
+                reported_at TEXT NOT NULL,
+                status TEXT NOT NULL
+            )
+        """)
+
+        connection.commit()
+
+
+initialize_database()
+
+# ==================================================
+# 3. SESSION STATE
+# ==================================================
 
 if "safe_route_data" not in st.session_state:
     st.session_state.safe_route_data = None
 
-# ==========================================
-# 5. GEOCODING
-# ==========================================
+# ==================================================
+# 4. GEOCODING
+# ==================================================
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_coordinates(place):
@@ -104,6 +130,7 @@ def get_coordinates(place):
     )
 
     response.raise_for_status()
+
     results = response.json()
 
     if not results:
@@ -114,9 +141,9 @@ def get_coordinates(place):
         float(results[0]["lon"])
     )
 
-# ==========================================
-# 6. WALKING ROUTE CALCULATION
-# ==========================================
+# ==================================================
+# 5. WALKING ROUTES
+# ==================================================
 
 def get_walking_routes(start, destination):
 
@@ -141,6 +168,7 @@ def get_walking_routes(start, destination):
     )
 
     response.raise_for_status()
+
     result = response.json()
 
     if result.get("code") != "Ok":
@@ -175,9 +203,9 @@ def get_walking_routes(start, destination):
 
     return routes
 
-# ==========================================
-# 7. ROUTE SAMPLING
-# ==========================================
+# ==================================================
+# 6. ROUTE SAMPLING
+# ==================================================
 
 def sample_route_points(points, maximum=12):
 
@@ -191,11 +219,11 @@ def sample_route_points(points, maximum=12):
 
     return [points[index] for index in indexes]
 
-# ==========================================
-# 8. STREET LIGHTING ANALYSIS
-# ==========================================
+# ==================================================
+# 7. STREETLIGHT DATA
+# ==================================================
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False)
 def get_lighting_data(points):
 
     samples = sample_route_points(
@@ -207,19 +235,16 @@ def get_lighting_data(points):
 
     for lat, lon in samples:
 
-        # Roads with lighting information
         query_parts.append(
             f'way(around:250,{lat},{lon})'
             '["highway"]["lit"];'
         )
 
-        # Streetlight poles - OSM tag option 1
         query_parts.append(
             f'node(around:250,{lat},{lon})'
             '["highway"="street_lamp"];'
         )
 
-        # Streetlight poles - OSM tag option 2
         query_parts.append(
             f'node(around:250,{lat},{lon})'
             '["man_made"="street_lamp"];'
@@ -284,7 +309,6 @@ def get_lighting_data(points):
         if element_id is None:
             continue
 
-        # Individual streetlight poles
         is_lamp = (
             element_type == "node"
             and (
@@ -302,11 +326,9 @@ def get_lighting_data(points):
                 "id": element_id,
                 "lat": float(element["lat"]),
                 "lon": float(element["lon"]),
-                "status": "Working status unknown",
                 "name": tags.get("name", "Street lamp")
             }
 
-        # Road lighting records
         elif element_type == "way" and "lit" in tags:
 
             value = str(
@@ -350,17 +372,16 @@ def get_lighting_data(points):
 
     lit_share = (
         round(yes_count / known_records * 100, 1)
-        if known_records > 0
+        if known_records
         else None
     )
 
-    if records or lamps:
-        status = (
-            f"{len(records)} road lighting records and "
-            f"{len(lamps)} mapped lamp locations found."
-        )
-    else:
-        status = "No mapped lighting information found."
+    status = (
+        f"{len(records)} road lighting records and "
+        f"{len(lamps)} mapped lamp locations found."
+        if records or lamps
+        else "No mapped lighting information found."
+    )
 
     return {
         "yes": yes_count,
@@ -374,9 +395,9 @@ def get_lighting_data(points):
         "error": None
     }
 
-# ==========================================
-# 9. JOURNEY INPUT FORM
-# ==========================================
+# ==================================================
+# 8. JOURNEY INPUT
+# ==================================================
 
 st.header("📍 Plan Your Journey")
 
@@ -401,10 +422,6 @@ with st.form("safe_route_form"):
         use_container_width=True
     )
 
-# ==========================================
-# 10. PROCESS ROUTES
-# ==========================================
-
 if submitted:
 
     st.session_state.safe_route_data = None
@@ -417,7 +434,7 @@ if submitted:
 
         try:
 
-            with st.spinner("Finding alternative walking routes..."):
+            with st.spinner("Finding walking routes..."):
 
                 routes = get_walking_routes(
                     start.strip(),
@@ -425,7 +442,7 @@ if submitted:
                 )
 
             with st.spinner(
-                "Checking road lighting and mapped streetlights..."
+                "Checking available OpenStreetMap lighting data..."
             ):
 
                 for route in routes:
@@ -435,22 +452,22 @@ if submitted:
 
             st.session_state.safe_route_data = routes
 
-            st.success("Walking route analysis completed!")
+            st.success("Route analysis completed!")
 
         except requests.RequestException:
 
             st.error(
-                "A location, routing or data service is temporarily "
-                "unavailable. Please try again later."
+                "A location or routing service is temporarily "
+                "unavailable. Please try again."
             )
 
         except Exception as error:
 
             st.error(f"Unable to calculate routes: {error}")
 
-# ==========================================
-# 11. DISPLAY ROUTE RESULTS
-# ==========================================
+# ==================================================
+# 9. ROUTE RESULTS
+# ==================================================
 
 routes = st.session_state.safe_route_data
 
@@ -459,8 +476,8 @@ if routes:
     st.divider()
     st.header("📊 Journey Overview")
 
-    shortest = min(routes, key=lambda route: route["distance"])
-    fastest = min(routes, key=lambda route: route["time"])
+    shortest = min(routes, key=lambda x: x["distance"])
+    fastest = min(routes, key=lambda x: x["time"])
 
     c1, c2, c3 = st.columns(3)
 
@@ -469,12 +486,10 @@ if routes:
     c3.metric("Fastest Estimated Time", f"{fastest['time']:.0f} min")
 
     st.caption(
-        "Walking distance and duration are estimates from the routing service."
+        "Distance and time are routing-service estimates."
     )
 
-    # ======================================
-    # 12. ROUTE COMPARISON
-    # ======================================
+    # ROUTE COMPARISON
 
     st.header("🗺️ Alternative Route Comparison")
 
@@ -511,15 +526,13 @@ if routes:
     st.download_button(
         "⬇️ Download Route Comparison CSV",
         data=comparison_df.to_csv(index=False).encode("utf-8"),
-        file_name="raksha_ai_delhi_route_comparison.csv",
+        file_name="raksha_ai_route_comparison.csv",
         mime="text/csv"
     )
 
-    # ======================================
-    # 13. DETAILED LIGHTING ANALYSIS
-    # ======================================
+    # DETAILED LIGHTING ANALYSIS
 
-    st.header("💡 Delhi Street Lighting Analysis")
+    st.header("💡 Street Lighting Analysis")
 
     for index, route in enumerate(routes):
 
@@ -529,34 +542,30 @@ if routes:
 
             st.subheader(f"Route {index + 1}")
 
-            col1, col2 = st.columns(2)
+            a, b = st.columns(2)
 
-            col1.metric("Distance", f"{route['distance']:.2f} km")
-            col2.metric(
+            a.metric("Distance", f"{route['distance']:.2f} km")
+            b.metric(
                 "Estimated Walking Time",
                 f"{route['time']:.0f} minutes"
             )
 
-            a, b, c = st.columns(3)
+            c1, c2, c3 = st.columns(3)
 
-            a.metric("🟢 Lit Road Records", lighting["yes"])
-            b.metric("🔴 Unlit Road Records", lighting["no"])
-            c.metric("🟠 Other Road Records", lighting["other"])
+            c1.metric("🟢 Lit Records", lighting["yes"])
+            c2.metric("🔴 Unlit Records", lighting["no"])
+            c3.metric("🟠 Other Records", lighting["other"])
 
-            d, e = st.columns(2)
+            c4, c5 = st.columns(2)
 
-            d.metric(
-                "Unique Tagged Road Records",
+            c4.metric(
+                "Road Lighting Records",
                 len(lighting["records"])
             )
 
-            e.metric(
+            c5.metric(
                 "Mapped Streetlight Poles",
                 len(lighting["lamps"])
-            )
-
-            st.caption(
-                f"Route sampling points: {lighting['samples']}"
             )
 
             if lighting["lit_share"] is not None:
@@ -566,15 +575,10 @@ if routes:
                     f"{lighting['lit_share']}%"
                 )
 
-                st.caption(
-                    "This percentage applies only to known tagged "
-                    "road records, not the entire route."
-                )
-
             else:
 
                 st.warning(
-                    "Lighting share cannot be calculated because "
+                    "Lighting percentage unavailable because "
                     "no known yes/no lighting records were found."
                 )
 
@@ -585,9 +589,9 @@ if routes:
                     f"Service detail: {lighting['error'][:250]}"
                 )
 
-    # ======================================
-    # 14. INTERACTIVE MAP
-    # ======================================
+    # ==================================================
+    # 10. INTERACTIVE MAP
+    # ==================================================
 
     st.divider()
     st.header("📍 Interactive Walking Route Map")
@@ -598,7 +602,6 @@ if routes:
         control_scale=True
     )
 
-    # Alternative route layers
     for index, route in enumerate(routes):
 
         color = ROUTE_COLORS[index % len(ROUTE_COLORS)]
@@ -621,7 +624,6 @@ if routes:
 
         route_group.add_to(route_map)
 
-    # Road lighting layer
     lighting_group = folium.FeatureGroup(
         name="Road Lighting Records",
         show=True
@@ -638,12 +640,11 @@ if routes:
 
             added_ids.add(record["id"])
 
-            if record["value"] == "yes":
-                color = "green"
-            elif record["value"] == "no":
-                color = "red"
-            else:
-                color = "orange"
+            color = (
+                "green" if record["value"] == "yes"
+                else "red" if record["value"] == "no"
+                else "orange"
+            )
 
             folium.PolyLine(
                 record["geometry"],
@@ -651,14 +652,12 @@ if routes:
                 weight=4,
                 opacity=0.9,
                 tooltip=(
-                    f"{record['name']} | "
-                    f"lit={record['value']}"
+                    f"{record['name']} | lit={record['value']}"
                 )
             ).add_to(lighting_group)
 
     lighting_group.add_to(route_map)
 
-    # Streetlight pole layer
     lamp_group = folium.FeatureGroup(
         name="Mapped Streetlight Poles",
         show=True
@@ -690,7 +689,6 @@ if routes:
 
     lamp_group.add_to(route_map)
 
-    # Start and destination markers
     folium.Marker(
         routes[0]["points"][0],
         tooltip="Starting Location",
@@ -703,7 +701,6 @@ if routes:
         icon=folium.Icon(color="red", icon="flag")
     ).add_to(route_map)
 
-    # Fit map bounds
     all_points = []
 
     for route in routes:
@@ -713,12 +710,11 @@ if routes:
 
     folium.LayerControl(collapsed=False).add_to(route_map)
 
-    # Render map once
     st_folium(
         route_map,
         width=None,
         height=550,
-        key="raksha_saferoute_delhi_map",
+        key="raksha_saferoute_delhi_map_v5",
         returned_objects=[]
     )
 
@@ -732,13 +728,13 @@ if routes:
     l4.write("🔵 Mapped streetlight pole")
 
     st.caption(
-        "Blue dots show mapped streetlight locations. "
-        "They do not confirm that a light is currently working."
+        "Mapped locations do not confirm actual illumination "
+        "or whether a streetlight is working."
     )
 
-    # ======================================
-    # 15. OTHER SAFETY INFORMATION
-    # ======================================
+    # ==================================================
+    # 11. OTHER SAFETY INFORMATION
+    # ==================================================
 
     st.divider()
     st.header("🔍 Other Safety Information")
@@ -748,12 +744,10 @@ if routes:
 
     for route in routes:
 
-        lighting = route["lighting"]
-
-        for record in lighting["records"]:
+        for record in route["lighting"]["records"]:
             all_records[record["id"]] = record
 
-        for lamp in lighting["lamps"]:
+        for lamp in route["lighting"]["lamps"]:
             all_lamps[lamp["id"]] = lamp
 
     total_lit = sum(
@@ -767,7 +761,6 @@ if routes:
     )
 
     total_lamps = len(all_lamps)
-    total_records = len(all_records)
 
     c1, c2, c3 = st.columns(3)
 
@@ -776,23 +769,19 @@ if routes:
     c3.metric("Roads Tagged Unlit", total_unlit)
 
     st.caption(
-        f"Unique road lighting records: {total_records} | "
+        f"Unique road lighting records: {len(all_records)} | "
         f"Mapped streetlight locations: {total_lamps}"
     )
 
-    if total_records > 0 or total_lamps > 0:
+    if all_records or all_lamps:
 
-        st.success(
-            "OpenStreetMap lighting information was found "
-            "near at least one route."
-        )
+        st.success("OpenStreetMap lighting records found.")
 
     else:
 
         st.warning(
-            "No mapped streetlight or road-lighting records "
-            "were found near these routes. This does not mean "
-            "streetlights are absent."
+            "No mapped lighting records were found near these routes. "
+            "This does not mean streetlights are absent."
         )
 
     c1, c2 = st.columns(2)
@@ -802,39 +791,165 @@ if routes:
 
     st.warning(
         "OpenStreetMap information may be incomplete or outdated. "
-        "Mapped poles do not confirm working condition. "
-        "A lit=yes tag does not confirm actual illumination. "
-        "Live PWD/NDMC streetlight status is not connected yet."
+        "Live PWD/NDMC streetlight status is not connected."
     )
 
-    # ======================================
-    # 16. ROUTE INSIGHTS
-    # ======================================
+    # ROUTE INSIGHTS
 
     st.divider()
     st.header("📌 Route Insights")
 
-    shortest_index = routes.index(shortest) + 1
-    fastest_index = routes.index(fastest) + 1
-
     st.info(
-        f"Route {shortest_index} is the shortest available "
-        f"option at {shortest['distance']:.2f} km."
+        f"Route {routes.index(shortest) + 1} is the shortest "
+        f"available option at {shortest['distance']:.2f} km."
     )
 
     st.info(
-        f"Route {fastest_index} has the shortest estimated "
-        f"walking time at {fastest['time']:.0f} minutes."
+        f"Route {routes.index(fastest) + 1} has the shortest "
+        f"estimated walking time at {fastest['time']:.0f} minutes."
     )
 
     st.caption(
-        "These are distance and time comparisons, not "
-        "verified personal-safety rankings."
+        "These are distance and time comparisons, not verified "
+        "personal-safety rankings."
     )
 
-# ==========================================
-# 17. FUTURE DEVELOPMENT
-# ==========================================
+# ==================================================
+# 12. STREETLIGHT FAULT REPORTING
+# ==================================================
+
+st.divider()
+st.header("🚨 Streetlight Fault Reporting")
+
+st.write(
+    "Report a streetlight problem in your area. "
+    "Reports are saved locally in the Raksha-AI database."
+)
+
+with st.form("streetlight_fault_form", clear_on_submit=True):
+
+    report_location = st.text_input(
+        "Location / Landmark",
+        placeholder="e.g. Near India Gate, New Delhi"
+    )
+
+    report_type = st.selectbox(
+        "Streetlight Problem",
+        [
+            "Streetlight not working",
+            "Streetlight flickering",
+            "Streetlight damaged",
+            "Multiple streetlights not working",
+            "Other"
+        ]
+    )
+
+    report_description = st.text_area(
+        "Problem Description",
+        placeholder="Describe the problem and nearby landmark..."
+    )
+
+    report_submitted = st.form_submit_button(
+        "📩 Submit Fault Report",
+        use_container_width=True
+    )
+
+if report_submitted:
+
+    if not report_location.strip():
+
+        st.warning("Please enter a location.")
+
+    else:
+
+        try:
+
+            with get_db_connection() as connection:
+
+                connection.execute(
+                    """
+                    INSERT INTO streetlight_reports
+                    (location, problem, description, reported_at, status)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        report_location.strip(),
+                        report_type,
+                        report_description.strip(),
+                        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "Saved in Raksha-AI prototype"
+                    )
+                )
+
+                connection.commit()
+
+            st.success(
+                "Streetlight fault report saved successfully!"
+            )
+
+        except sqlite3.Error as error:
+
+            st.error(f"Could not save report: {error}")
+
+# ==================================================
+# 13. REPORT HISTORY
+# ==================================================
+
+st.subheader("📋 Streetlight Report History")
+
+try:
+
+    with get_db_connection() as connection:
+
+        reports_df = pd.read_sql_query(
+            """
+            SELECT
+                id AS 'Report ID',
+                location AS 'Location',
+                problem AS 'Problem',
+                description AS 'Description',
+                reported_at AS 'Reported At',
+                status AS 'Status'
+            FROM streetlight_reports
+            ORDER BY id DESC
+            """,
+            connection
+        )
+
+    st.metric("Total Reports", len(reports_df))
+
+    if not reports_df.empty:
+
+        st.dataframe(
+            reports_df,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.download_button(
+            "⬇️ Download Fault Reports CSV",
+            data=reports_df.to_csv(index=False).encode("utf-8"),
+            file_name="raksha_ai_streetlight_reports.csv",
+            mime="text/csv"
+        )
+
+    else:
+
+        st.info("No streetlight reports submitted yet.")
+
+except Exception as error:
+
+    st.error(f"Unable to load report history: {error}")
+
+st.warning(
+    "These reports are saved locally in the prototype database. "
+    "They are not automatically sent to NDMC or PWD. "
+    "Official municipal complaint integration is not connected."
+)
+
+# ==================================================
+# 14. FUTURE DEVELOPMENT
+# ==================================================
 
 st.divider()
 st.header("🚀 Future Development")
@@ -851,14 +966,14 @@ future_features = [
 for feature in future_features:
     st.write(f"🔄 {feature}")
 
-# ==========================================
-# 18. FOOTER
-# ==========================================
+# ==================================================
+# 15. FOOTER
+# ==================================================
 
 st.divider()
 
 st.caption(
-    "🛡️ Raksha-AI SafeRoute | Delhi Prototype Version 4.0"
+    "🛡️ Raksha-AI SafeRoute | Delhi Prototype Version 5.0"
 )
 
 st.caption(
