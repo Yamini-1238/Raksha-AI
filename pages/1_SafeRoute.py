@@ -235,3 +235,44 @@ st.warning(
     "on external services. Do not rely on this app as an "
     "emergency service or personal-safety guarantee."
 )
+
+# =====================================
+# SAFETY ANALYSIS SECTION
+# =====================================
+
+st.markdown("---")
+st.header("🔍 Route Safety Analysis")
+
+st.info(
+    "This analysis checks the availability of safety-related "
+    "information. It does not certify that a route is safe."
+)
+
+col1, col2, col3 = st.columns(3)
+
+with col1:
+    st.subheader("💡 Street Lighting")
+    st.warning("Unknown")
+    st.caption("Verified lighting data is not connected yet.")
+
+with col2:
+    st.subheader("👥 Crowd Density")
+    st.warning("Unknown")
+    st.caption("Live crowd data is not connected yet.")
+
+with col3:
+    st.subheader("📍 Crime Information")
+    st.warning("Unavailable")
+    st.caption("Verified crime data is not connected yet.")
+
+st.markdown("### 📊 Overall Safety Assessment")
+
+st.warning(
+    "Safety score cannot be calculated because verified "
+    "lighting, crowd-density and crime data are unavailable."
+)
+
+st.caption(
+    "Future update: Add verified data sources and calculate "
+    "a transparent safety-aware route score."
+)
