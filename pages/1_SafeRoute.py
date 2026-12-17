@@ -45,7 +45,7 @@ st.markdown(
 )
 
 st.markdown(
-    '<div class="subtitle">AI-Assisted Safety-Aware Walking Navigation</div>',
+    '<div class="subtitle">Delhi | AI-Assisted Safety-Aware Walking Navigation</div>',
     unsafe_allow_html=True
 )
 
@@ -53,8 +53,9 @@ st.divider()
 
 st.info(
     "Explore alternative walking routes and compare available "
-    "OpenStreetMap lighting records. This prototype does not "
-    "guarantee personal safety."
+    "OpenStreetMap road-lighting and mapped streetlight locations. "
+    "Actual live streetlight ON/OFF status is not yet connected. "
+    "This prototype does not guarantee personal safety."
 )
 
 # ==========================================
@@ -62,7 +63,7 @@ st.info(
 # ==========================================
 
 HEADERS = {
-    "User-Agent": "RakshaAI-SafeRoute/2.1 (prototype)"
+    "User-Agent": "RakshaAI-SafeRoute/3.0 (prototype)"
 }
 
 ROUTING_URL = (
@@ -207,30 +208,45 @@ def sample_route_points(points, maximum=8):
     ]
 
 # ==========================================
-# 8. STREET LIGHTING ANALYSIS
+# 8. DELHI STREET LIGHTING ANALYSIS
 # ==========================================
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def get_lighting_data(points):
 
-    samples = sample_route_points(points)
+    samples = sample_route_points(
+        points,
+        maximum=8
+    )
 
-    query_parts = []
+    road_queries = []
+    lamp_queries = []
 
     for lat, lon in samples:
 
-        query_parts.append(
+        # Roads with lighting tags
+        road_queries.append(
             f'way(around:80,{lat},{lon})'
             '["highway"]["lit"];'
         )
 
+        # Individual mapped streetlight poles
+        lamp_queries.append(
+            f'node(around:80,{lat},{lon})'
+            '["highway"="street_lamp"];'
+        )
+
     query = (
-        "[out:json][timeout:35];"
-        "(" + "".join(query_parts) + ");"
+        "[out:json][timeout:40];"
+        "("
+        + "".join(road_queries)
+        + "".join(lamp_queries)
+        + ");"
         "out geom;"
     )
 
     result = None
+    last_error = None
 
     for server in OVERPASS_SERVERS:
 
@@ -240,7 +256,7 @@ def get_lighting_data(points):
                 server,
                 data={"data": query},
                 headers=HEADERS,
-                timeout=45
+                timeout=50
             )
 
             response.raise_for_status()
@@ -251,8 +267,9 @@ def get_lighting_data(points):
         except (
             requests.RequestException,
             ValueError
-        ):
-            continue
+        ) as error:
+
+            last_error = str(error)
 
     if result is None:
 
@@ -262,48 +279,76 @@ def get_lighting_data(points):
             "other": 0,
             "samples": len(samples),
             "records": [],
+            "lamps": [],
             "lit_share": None,
-            "status": "Lighting service unavailable"
+            "status": "Lighting service unavailable",
+            "error": last_error
         }
 
-    # Remove duplicate road records
-
     unique_records = {}
+    unique_lamps = {}
 
     for element in result.get("elements", []):
 
-        if element.get("type") != "way":
-            continue
-
+        element_type = element.get("type")
+        element_id = element.get("id")
         tags = element.get("tags", {})
-        value = str(
-            tags.get("lit", "unknown")
-        ).strip().lower()
 
-        geometry = element.get("geometry", [])
-
-        if len(geometry) < 2:
+        if element_id is None:
             continue
 
-        road_id = element.get("id")
+        # Individual streetlight poles
+        if (
+            element_type == "node"
+            and tags.get("highway") == "street_lamp"
+        ):
 
-        if road_id is None:
-            continue
+            if (
+                "lat" not in element
+                or "lon" not in element
+            ):
+                continue
 
-        unique_records[road_id] = {
-            "id": road_id,
-            "value": value,
-            "geometry": [
-                (point["lat"], point["lon"])
-                for point in geometry
-            ],
-            "name": tags.get(
-                "name",
-                "Unnamed road"
+            unique_lamps[element_id] = {
+                "id": element_id,
+                "lat": float(element["lat"]),
+                "lon": float(element["lon"]),
+                "status": "Working status unknown",
+                "name": tags.get(
+                    "name",
+                    "Street lamp"
+                )
+            }
+
+        # Road lighting information
+        elif element_type == "way":
+
+            value = str(
+                tags.get("lit", "unknown")
+            ).strip().lower()
+
+            geometry = element.get(
+                "geometry", []
             )
-        }
+
+            if len(geometry) < 2:
+                continue
+
+            unique_records[element_id] = {
+                "id": element_id,
+                "value": value,
+                "geometry": [
+                    (point["lat"], point["lon"])
+                    for point in geometry
+                ],
+                "name": tags.get(
+                    "name",
+                    "Unnamed road"
+                )
+            }
 
     records = list(unique_records.values())
+    lamps = list(unique_lamps.values())
 
     yes_count = sum(
         record["value"] == "yes"
@@ -322,8 +367,6 @@ def get_lighting_data(points):
 
     known_records = yes_count + no_count
 
-    # This is a share of tagged records, not route coverage.
-
     lit_share = (
         round(
             yes_count / known_records * 100,
@@ -338,12 +381,15 @@ def get_lighting_data(points):
         "other": other_count,
         "samples": len(samples),
         "records": records,
+        "lamps": lamps,
         "lit_share": lit_share,
         "status": (
-            f"{len(records)} unique lighting-tagged road records found"
-            if records
-            else "No lighting-tagged road records found"
-        )
+            f"{len(records)} road lighting records and "
+            f"{len(lamps)} mapped lamp locations found"
+            if records or lamps
+            else "No mapped lighting information found"
+        ),
+        "error": None
     }
 
 # ==========================================
@@ -386,7 +432,7 @@ if submitted:
     if not start.strip() or not destination.strip():
 
         st.warning(
-            "Please enter both starting location and destination."
+            "Please enter both starting and destination locations."
         )
 
     else:
@@ -403,7 +449,7 @@ if submitted:
                 )
 
             with st.spinner(
-                "Checking available street-lighting records..."
+                "Checking Delhi road lighting and mapped lamp locations..."
             ):
 
                 for route in routes:
@@ -471,8 +517,8 @@ if routes:
     )
 
     st.caption(
-        "Walking distance and duration are estimates returned "
-        "by the routing service."
+        "Walking distance and duration are estimates "
+        "returned by the routing service."
     )
 
     # ======================================
@@ -498,7 +544,10 @@ if routes:
             "Lit Records": lighting["yes"],
             "Unlit Records": lighting["no"],
             "Other Records": lighting["other"],
-            "Total Records": len(
+            "Mapped Streetlight Poles": len(
+                lighting["lamps"]
+            ),
+            "Total Road Records": len(
                 lighting["records"]
             ),
             "Lit Share (%)": (
@@ -521,7 +570,7 @@ if routes:
         data=comparison_df.to_csv(
             index=False
         ).encode("utf-8"),
-        file_name="raksha_ai_route_comparison.csv",
+        file_name="raksha_ai_delhi_route_comparison.csv",
         mime="text/csv"
     )
 
@@ -529,7 +578,7 @@ if routes:
     # 13. DETAILED LIGHTING ANALYSIS
     # ======================================
 
-    st.header("💡 Detailed Lighting Analysis")
+    st.header("💡 Delhi Street Lighting Analysis")
 
     for index, route in enumerate(routes):
 
@@ -556,23 +605,30 @@ if routes:
             a, b, c = st.columns(3)
 
             a.metric(
-                "🟢 Lit Records",
+                "🟢 Lit Road Records",
                 lighting["yes"]
             )
 
             b.metric(
-                "🔴 Unlit Records",
+                "🔴 Unlit Road Records",
                 lighting["no"]
             )
 
             c.metric(
-                "🟠 Other Records",
+                "🟠 Other Road Records",
                 lighting["other"]
             )
 
-            st.metric(
+            d, e = st.columns(2)
+
+            d.metric(
                 "Unique Tagged Road Records",
                 len(lighting["records"])
+            )
+
+            e.metric(
+                "Mapped Streetlight Poles",
+                len(lighting["lamps"])
             )
 
             st.caption(
@@ -586,6 +642,11 @@ if routes:
                     f"{lighting['lit_share']}%"
                 )
 
+                st.caption(
+                    "This percentage applies only to known "
+                    "tagged road records, not the entire route."
+                )
+
             else:
 
                 st.warning(
@@ -594,9 +655,14 @@ if routes:
                     "were found."
                 )
 
-            st.caption(
+            st.info(
                 lighting["status"]
             )
+
+            if lighting["error"]:
+                st.caption(
+                    f"Service detail: {lighting['error'][:250]}"
+                )
 
     # ======================================
     # 14. INTERACTIVE MAP
@@ -612,7 +678,7 @@ if routes:
         control_scale=True
     )
 
-    # Route layers
+    # Alternative route layers
 
     for index, route in enumerate(routes):
 
@@ -638,10 +704,10 @@ if routes:
 
         route_group.add_to(route_map)
 
-    # Lighting records layer
+    # Road lighting records
 
     lighting_group = folium.FeatureGroup(
-        name="Available Lighting Records",
+        name="Road Lighting Records",
         show=True
     )
 
@@ -678,6 +744,42 @@ if routes:
 
     lighting_group.add_to(route_map)
 
+    # Individual mapped streetlight poles
+
+    lamp_group = folium.FeatureGroup(
+        name="Mapped Streetlight Poles",
+        show=True
+    )
+
+    added_lamp_ids = set()
+
+    for route in routes:
+
+        for lamp in route["lighting"]["lamps"]:
+
+            if lamp["id"] in added_lamp_ids:
+                continue
+
+            added_lamp_ids.add(lamp["id"])
+
+            folium.CircleMarker(
+                location=(
+                    lamp["lat"],
+                    lamp["lon"]
+                ),
+                radius=5,
+                color="blue",
+                fill=True,
+                fill_color="blue",
+                fill_opacity=0.85,
+                tooltip=(
+                    f"Streetlight ID: {lamp['id']} | "
+                    "Working status: Unknown"
+                )
+            ).add_to(lamp_group)
+
+    lamp_group.add_to(route_map)
+
     # Start and destination markers
 
     folium.Marker(
@@ -711,28 +813,28 @@ if routes:
         collapsed=False
     ).add_to(route_map)
 
-    # Render the map only once
+    # Render map once
 
     st_folium(
         route_map,
         width=None,
         height=550,
-        key="raksha_saferoute_final_map",
+        key="raksha_saferoute_delhi_map",
         returned_objects=[]
     )
 
     st.markdown("**Map Legend**")
 
-    l1, l2, l3 = st.columns(3)
+    l1, l2, l3, l4 = st.columns(4)
 
     l1.write("🟢 Lit = yes")
     l2.write("🔴 Unlit = no")
     l3.write("🟠 Other lighting tag")
+    l4.write("🔵 Mapped streetlight pole")
 
     st.caption(
-        "Blue, green and orange lines represent alternative "
-        "walking routes. Lighting lines represent nearby "
-        "mapped road records."
+        "Blue dots show mapped streetlight locations. "
+        "They do not confirm that a light is currently working."
     )
 
     # ======================================
@@ -762,9 +864,10 @@ if routes:
 
     st.warning(
         "OpenStreetMap information may be incomplete or outdated. "
+        "Mapped streetlight poles do not confirm working condition. "
         "A lit=yes tag does not confirm actual illumination at "
-        "the time of travel. Missing data does not mean that "
-        "a road is safe or unsafe."
+        "the time of travel. Missing data does not mean a road "
+        "is safe or unsafe."
     )
 
     # ======================================
@@ -802,6 +905,7 @@ st.divider()
 st.header("🚀 Future Development")
 
 future_features = [
+    "Official PWD/NDMC live streetlight status integration",
     "Improved street-lighting data coverage",
     "Verified live crowd-density information",
     "Official location-level crime information",
@@ -819,7 +923,7 @@ for feature in future_features:
 st.divider()
 
 st.caption(
-    "🛡️ Raksha-AI SafeRoute | Prototype Version 2.1"
+    "🛡️ Raksha-AI SafeRoute | Delhi Prototype Version 3.0"
 )
 
 st.caption(
