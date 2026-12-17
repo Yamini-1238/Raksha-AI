@@ -276,3 +276,50 @@ st.caption(
     "Future update: Add verified data sources and calculate "
     "a transparent safety-aware route score."
 )
+
+# =====================================
+# DELHI DEMO LOCATIONS
+# =====================================
+
+st.markdown("---")
+st.header("📍 Delhi Safety Locations")
+
+st.info(
+    "Demo location map. Safety information for these "
+    "locations has not yet been independently verified."
+)
+
+locations = {
+    "Connaught Place": (28.6315, 77.2167),
+    "India Gate": (28.6129, 77.2295),
+    "Karol Bagh": (28.6519, 77.1909),
+    "Kashmere Gate": (28.6675, 77.2282)
+}
+
+location_map = folium.Map(
+    location=[28.635, 77.218],
+    zoom_start=12
+)
+
+for name, coordinates in locations.items():
+    folium.Marker(
+        location=coordinates,
+        popup=f"{name} - Safety data unavailable",
+        tooltip=name,
+        icon=folium.Icon(
+            color="blue",
+            icon="info-sign"
+        )
+    ).add_to(location_map)
+
+st_folium(
+    location_map,
+    width=None,
+    height=500,
+    key="delhi_demo_locations"
+)
+
+st.caption(
+    "Blue markers show demo locations only, "
+    "not safe or unsafe areas."
+)
